@@ -29,3 +29,6 @@ timm>=0.9.0
 # ── nuScenes dataset support ──────────────────────────────────────────────────
 # Install to use --source nuscenes.  Download mini dataset from nuscenes.org
 nuscenes-devkit>=1.2.0
+
+# PlaybookVision basketball pipeline (also installable independently with pip install -e .)
+-r requirements-playbookvision.txt

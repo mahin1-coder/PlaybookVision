@@ -1,0 +1,9 @@
+# pbv label --dataset datasets/court exports a dataset-specific court.yaml too.
+path: ../../datasets/court
+train: images/train
+val: images/val
+kpt_shape: [27, 3]
+names:
+  0: court
+# Flips are disabled in scripts/train_court.py to preserve landmark identities.
+flip_idx: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]

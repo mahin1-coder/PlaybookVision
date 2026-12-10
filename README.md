@@ -1,5 +1,7 @@
 # CAV Camera Perception Dashboard
 
+**PlaybookVision** is also available in this repository: a Python pipeline for basketball court tracking, recurring-play clustering, and 1080p demo rendering. See [the PlaybookVision setup, labeling, training, and evaluation guide](docs/PLAYBOOKVISION.md). Install it separately with `pip install -e '.[test]'` and run `pbv run broadcast.mp4 --out runs/game`.
+
 A real-time perception dashboard I built for connected and autonomous vehicle (CAV) research. Plug in a USB camera and it runs a full multi-panel pipeline — object detection, tracking, depth estimation, a bird's-eye-view world map, and V2X message simulation, all in one window.
 
 ---

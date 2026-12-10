@@ -1,0 +1,36 @@
+# PlaybookVision progress
+
+Implementation and final autonomous checks are in progress. The full pixel-based synthetic pipeline already produces all requested outputs. The original CAV application is preserved.
+
+Current runnable example:
+
+```bash
+pip install -e '.[test]'
+python scripts/synthetic_demo.py --out runs/end-to-end
+pbv run data/sample.mp4 --config data/synthetic.yaml --out runs/end-to-end
+```
+
+Current outputs: `runs/end-to-end/demo.mp4`, `tracking.parquet`, `possessions.json`, `playbook/index.json`, `playbook/play_000/diagram.mp4`, and `synthetic_evaluation.json`.
+
+Initial pixel-based synthetic measurements: 2,160/2,160 player positions matched (100% coverage), mean coordinate error 0.2773 ft, p95 0.4580 ft, maximum 0.6805 ft, ball mean error 0.2768 ft. Three possessions produce one HDBSCAN cluster. Registration: three manual anchor frames, 213 ORB/RANSAC-propagated frames, 16 rejected camera-cut frames. These are functional synthetic results, not broadcast accuracy claims.
+
+Unseeded classical registration on the first synthetic frame: line residual 0.1194 ft; recovered outer corners are within approximately 0.5 ft of ground truth. An earlier flow-only propagation smoke test accepted all 216 frames with p95 inlier fit residual 0.0581 ft.
+
+An initial integration cache assertion failed while package source was being edited during its run: code fingerprints correctly invalidated the cache. Re-run final checks without concurrent code edits. A host PyArrow CPU-probe warning is emitted by this sandbox; parquet reads/writes work.
+
+## Build checkpoints
+
+1. **Scaffold and executable baseline complete.** The initial implementation predated receipt of the autonomous brief; this checkpoint includes the working package, config/CLI, every stage, synthetic generator, annotation/training/evaluation utilities, documentation, and 27 passing tests. Full `pbv run data/sample.mp4 --config data/synthetic.yaml --out runs/end-to-end` succeeds. The next checkpoints harden each requested stage without introducing broken intermediate releases.
+
+## Current limitations, by impact
+
+1. Real basketball footage has not been supplied. YOLO ball recall, unseeded cropped-court registration, team mapping, and offensive segmentation need real-video evaluation.
+2. Court colors/lines cannot reliably distinguish a full-court replay from live action. Camera cuts reset IDs and can split actual possessions.
+3. Occlusions, missed balls, gray referee uniforms, and similar jersey colors can cause gaps or ID switches. There is no jersey-number identity yet.
+4. Tactical names are heuristics. Learned court keypoints require a separately labeled training set. DTW distances scale quadratically with possession count.
+
+## Next actions when you return
+
+1. Run a short real broadcast with known jersey colors and manually check court anchors/registration before processing a full game.
+2. Label about 200 diverse court frames and train the supplied 27-keypoint model; reserve separate games/shots for validation.
+3. Label a short real clip for identities and held-out landmarks, then measure ID switches and court error and tune thresholds.

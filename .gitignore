@@ -35,6 +35,14 @@ datasets/raw_frames/
 datasets/cav_yolo/images/
 datasets/cav_yolo/labels/
 runs/
+datasets/court/images/
+datasets/court/labels/
+.venv-pbv/
+data/*.mp4
+data/*.parquet
+data/calibration.json
+data/synthetic.json
+data/synthetic.yaml
 
 # ── macOS artefacts ───────────────────────────────────────────────────────────
 .DS_Store
