@@ -112,7 +112,7 @@ def label_video(video, out, frames, dataset=None):
                 x = shown.shape[1] + 15
                 text(canvas, f"Frame {frame_id}: {name}", (x, 425), 0.5)
                 text(canvas, "Click matching orange landmark", (x, 450), 0.5)
-                text(canvas, "N skip | Backspace undo | S save | Q quit", (x, 478), 0.43)
+                text(canvas, "N skip point | F skip frame | S save | Q quit", (x, 478), 0.40)
                 cv2.imshow(window, canvas)
                 key = cv2.waitKey(30) & 0xFF
                 if key == ord("n"):
@@ -120,6 +120,8 @@ def label_video(video, out, frames, dataset=None):
                 elif key in (8, 127):
                     current[0] = max(0, current[0] - 1)
                     points.pop(names[current[0]], None)
+                elif key == ord("f"):
+                    break
                 elif key == ord("s") and len(points) >= 4:
                     previous[frame_id] = dict(frame=frame_id, points=points)
                     annotations["frames"] = [previous[k] for k in sorted(previous)]

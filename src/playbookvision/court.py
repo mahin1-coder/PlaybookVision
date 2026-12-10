@@ -8,8 +8,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike, NDArray
 
 from .common import Context, device, iter_frames, read_json, write_table
+
+Registration = tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], float]
 
 
 def court_keypoints(length: float = 94.0, width: float = 50.0) -> dict[str, tuple[float, float]]:
@@ -48,7 +51,7 @@ def court_keypoints(length: float = 94.0, width: float = 50.0) -> dict[str, tupl
     return {k: (float(x * sx), float(y * sy)) for k, (x, y) in points.items()}
 
 
-def project_points(points, homography) -> np.ndarray:
+def project_points(points: ArrayLike, homography: ArrayLike) -> NDArray[np.float64]:
     points = np.asarray(points, dtype=float).reshape(-1, 2)
     h = np.asarray(homography, dtype=float).reshape(3, 3)
     homogeneous = np.column_stack((points, np.ones(len(points)))) @ h.T
@@ -58,7 +61,7 @@ def project_points(points, homography) -> np.ndarray:
     return result
 
 
-def normalize_homography(h) -> np.ndarray:
+def normalize_homography(h: ArrayLike) -> NDArray[np.float64]:
     h = np.asarray(h, dtype=float).reshape(3, 3)
     if not np.isfinite(h).all() or abs(h[2, 2]) < 1e-10:
         raise ValueError("Non-finite or unnormalizable homography")
@@ -68,12 +71,14 @@ def normalize_homography(h) -> np.ndarray:
     return h
 
 
-def reprojection_error(h, image_points, court_points) -> float:
+def reprojection_error(h: ArrayLike, image_points: ArrayLike, court_points: ArrayLike) -> float:
     residuals = np.linalg.norm(project_points(image_points, h) - np.asarray(court_points), axis=1)
     return float(np.sqrt(np.mean(residuals**2))) if len(residuals) else float("inf")
 
 
-def estimate_homography(image_points, court_points, threshold: float = 2.5):
+def estimate_homography(
+    image_points: ArrayLike, court_points: ArrayLike, threshold: float = 2.5
+) -> tuple[NDArray[np.float64], NDArray[np.bool_], float]:
     import cv2
 
     src, dst = np.asarray(image_points, float), np.asarray(court_points, float)
@@ -155,7 +160,12 @@ def _line_intersection(a, b):
     return p[:2] / p[2] if abs(p[2]) > 1e-8 else None
 
 
-def propagate_orb(previous_gray, gray, previous_h, max_error_ft=2.5):
+def propagate_orb(
+    previous_gray: NDArray[np.uint8],
+    gray: NDArray[np.uint8],
+    previous_h: NDArray[np.float64],
+    max_error_ft: float = 2.5,
+) -> Registration | None:
     """Compose an image-to-image ORB/RANSAC transform with calibrated court geometry."""
     import cv2
 
@@ -188,7 +198,7 @@ def propagate_orb(previous_gray, gray, previous_h, max_error_ft=2.5):
         return None
 
 
-def classical_registration(frame, cfg):
+def classical_registration(frame: NDArray[np.uint8], cfg: dict) -> Registration | None:
     """Conservative unseeded Hough/rectangle hypotheses scored against all court lines.
 
     Broadcast crops make geometric correspondences ambiguous. Calibration is strongly

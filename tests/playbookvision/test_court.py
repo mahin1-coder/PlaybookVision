@@ -69,3 +69,31 @@ def test_orb_ransac_propagates_camera_translation():
     h, _, _, error = result
     assert error < 1.0
     assert np.allclose(project_points([[112.0, 107.0]], h), [[100.0, 100.0]], atol=0.6)
+
+
+def test_unseeded_classical_registration_recovers_synthetic_court(tmp_path):
+    import cv2
+
+    from playbookvision.config import load_config
+    from playbookvision.court import classical_registration
+    from playbookvision.synthetic import generate_fixture
+
+    source, _ = generate_fixture(tmp_path / "court", repeats=1, fps=6, seconds=2)
+    cap = cv2.VideoCapture(str(source))
+    try:
+        ok, frame = cap.read()
+        assert ok
+    finally:
+        cap.release()
+    result = classical_registration(frame, load_config()["court"])
+    assert result is not None
+    corners = project_points([[85, 475], [205, 95], [800, 95], [925, 475]], result[0])
+    assert np.max(np.linalg.norm(corners - [[0, 0], [0, 50], [94, 50], [94, 0]], axis=1)) < 1.0
+
+
+def test_savgol_preserves_straight_motion_and_short_tracks():
+    from playbookvision.project import smooth_trajectory
+
+    path = np.column_stack((np.arange(20), np.arange(20) * 0.5))
+    assert np.allclose(smooth_trajectory(path), path)
+    assert np.allclose(smooth_trajectory(path[:2]), path[:2])

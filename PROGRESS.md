@@ -22,6 +22,7 @@ An initial integration cache assertion failed while package source was being edi
 
 1. **Scaffold and executable baseline complete.** The initial implementation predated receipt of the autonomous brief; this checkpoint includes the working package, config/CLI, every stage, synthetic generator, annotation/training/evaluation utilities, documentation, and 27 passing tests. Full `pbv run data/sample.mp4 --config data/synthetic.yaml --out runs/end-to-end` succeeds. The next checkpoints harden each requested stage without introducing broken intermediate releases.
 2. **Detection, tracking, and overlay validated.** Added pixel-component, stable jersey/referee, gap-boundary, and overlay checks. All 31 tests pass. The full sample pipeline succeeds and all ten stage caches are reused. Default broadcast inference remains pretrained YOLO; the synthetic backend is explicitly selected only by the synthetic config.
+3. **Court registration and projection validated.** Added an unseeded classical recovery test (all four corners within 1 ft), straight-motion smoothing checks, typed geometry interfaces, and frame-skipping in the labeling UI. All 33 tests pass; full sample pipeline succeeds. A separate 12-frame CLI run without manual calibration succeeds in `runs/classical/`. Synthetic first-shot identity evaluation matches all 720 labeled player boxes with zero ID switches, misses, or false positives (`runs/end-to-end/id_evaluation.json`).
 
 ## Current limitations, by impact
 
