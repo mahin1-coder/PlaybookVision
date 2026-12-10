@@ -308,9 +308,7 @@ def run(ctx: Context):
         for f in range(pos["start_frame"], pos["end_frame"] + 1):
             pos_by_frame[f] = pos
     with video_writer(ctx.path("demo.mp4"), fps, (width, height), cfg["codec"]) as writer:
-        card = title_card(
-            width, height, "PlaybookVision", "From broadcast footage to recurring offensive sets"
-        )
+        card = title_card(width, height, "PlaybookVision", "Broadcast in -> Playbook out")
         for _ in range(title_count):
             writer.write(card)
         output_frame = 0
