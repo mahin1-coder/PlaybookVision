@@ -127,7 +127,7 @@ def evaluate_synthetic_coordinates(
     Includes observed and short-gap-interpolated positions. Ground truth is used
     only here, after the full image-based pipeline has produced its artifacts.
     """
-    errors, total, matched, ball_errors = [], 0, 0, []
+    errors, total, matched, ball_errors, ball_total = [], 0, 0, [], 0
     predicted = predicted[predicted.valid_position]
     groups = {int(f): g for f, g in predicted.groupby("frame")}
     for frame, gt in truth.groupby("frame"):
@@ -145,6 +145,7 @@ def evaluate_synthetic_coordinates(
             errors.extend(distance[a, b].tolist())
             matched += len(a)
         gt_ball, pred_ball = gt[gt.kind == "ball"], pred[pred.kind == "ball"]
+        ball_total += len(gt_ball)
         if len(gt_ball) and len(pred_ball):
             ball_errors.append(
                 float(
@@ -167,4 +168,5 @@ def evaluate_synthetic_coordinates(
         if errors
         else 0.0,
         ball_mean_error_ft=float(np.mean(ball_errors)) if ball_errors else None,
+        ball_coverage=len(ball_errors) / max(1, ball_total),
     )

@@ -142,6 +142,8 @@ Distance is the sum of five multivariate DTW distances with a Sakoe-Chiba constr
 
 Ball screens and off-ball screens require visible nearby defenders; handoffs require a ball-handler change at close range. Cuts and corner spacing use geometry and motion. Frequent tags and opening positions produce tentative names such as Horns PnR, Spain PnR, Floppy, and 5-out drive. These names and proximity-based actions are aids for review, not validated tactical recognition. Diagrams use arrows for movement, zig-zags near the handler for dribbles, T-bars for screens, and dashed lines for observed handler transfers. The default detector is a general COCO model: fine-tune a basketball-specific ball/player detector for useful ball recall. Referee rejection assumes stripes and can miss solid-gray referee uniforms; it is configurable.
 
+`track.ball_association_padding_px` expands tiny ball boxes for ByteTrack's overlap matching so a few pixels of motion do not repeatedly lose the track. Original detected boxes remain the source for output overlays and projection. The default is 8 pixels; tune it for source resolution and ball speed.
+
 Optional jersey embeddings: `pip install -e '.[embeddings]'`, then `teams.method: clip`. This downloads the configured CLIP model and clusters torso embeddings. Optional OCR: `pip install -e '.[ocr]'`, set `possessions.ocr.enabled: true`, and provide the scorebug shot-clock ROI `[x,y,width,height]`. OCR resets are noisy and disabled by default.
 
 ## Evaluation and tests
@@ -183,9 +185,10 @@ The equivalent cached CLI invocation is:
 
 ```bash
 pbv run data/sample.mp4 --config data/synthetic.yaml --out runs/end-to-end
+python scripts/evaluate_synthetic.py --data data --run-dir runs/end-to-end
 ```
 
-The end-to-end pytest generates its own MP4, verifies at least 85% player-position coverage with p95 court error below 2.5 ft and at least 95% within 3 ft, checks three possessions and their shared cluster, verifies video resolution, and checks that an unchanged rerun reuses the cache.
+The evaluator writes `runs/end-to-end/evaluation.json` with player and ball coverage/errors, reprojection on synthetic frames excluding manual anchors, and ID switches both within shots and across cuts. The end-to-end pytest generates its own MP4, verifies at least 85% player-position coverage with p95 court error below 2.5 ft and at least 95% within 3 ft, checks ball coverage/error, checks three possessions and their shared cluster, verifies video resolution, and checks that an unchanged rerun reuses the cache.
 
 ## Modules
 

@@ -119,7 +119,15 @@ def run_pipeline(
             # identical run. Explicit local paths are always content fingerprinted.
             if path and Path(path).is_absolute() and Path(path).is_file():
                 assets[f"{section}.{key}"] = file_hash(path)
-        write_json(out / "run.json", dict(video=source, video_info=info, config=cfg))
+        write_json(
+            out / "run.json",
+            dict(
+                video=source,
+                video_info=info,
+                config=cfg,
+                synthetic=cfg["detect"]["backend"] == "synthetic",
+            ),
+        )
         previous = []
         for stage in STAGES[: STAGES.index(until) + 1]:
             signature = _digest(

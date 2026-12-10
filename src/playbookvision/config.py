@@ -49,6 +49,7 @@ DEFAULTS = {
         "reid_distance_ft": 5.0,
         "reid_color_distance": 28.0,
         "max_players": 10,
+        "ball_association_padding_px": 8.0,
         "interpolate_gap_frames": 8,
     },
     "teams": {

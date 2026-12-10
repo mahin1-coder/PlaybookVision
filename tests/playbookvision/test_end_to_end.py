@@ -20,6 +20,8 @@ def test_synthetic_video_recovers_ground_truth_and_renders(tmp_path):
     assert metrics["coverage"] >= 0.85, metrics
     assert metrics["p95_error_ft"] < 2.5, metrics
     assert metrics["fraction_within_tolerance"] >= 0.95, metrics
+    assert metrics["ball_coverage"] >= 0.9, metrics
+    assert metrics["ball_mean_error_ft"] < 2.5, metrics
     assert tracking[tracking.kind == "player"].groupby("frame").size().max() <= 10
     assert len(read_json(out / "possessions.json")) == 3
     assert np.load(out / "roles.npz")["trajectories"].shape == (3, 5, 2, 32)

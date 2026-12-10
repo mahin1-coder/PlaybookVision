@@ -77,8 +77,16 @@ def run(ctx: Context):
             subset = subset.head(cfg["max_players"] if kind == "player" else 1).reset_index(
                 drop=True
             )
+            association_boxes = (
+                subset[["x1", "y1", "x2", "y2"]].to_numpy(dtype=np.float32).reshape(-1, 4)
+            )
+            if kind == "ball":
+                # Tiny ball boxes lose IoU after only a few pixels of motion.
+                # Expand association boxes, while output/projection use source boxes.
+                pad = cfg["ball_association_padding_px"]
+                association_boxes += np.array([-pad, -pad, pad, pad], dtype=np.float32)
             sv_detections = sv.Detections(
-                xyxy=subset[["x1", "y1", "x2", "y2"]].to_numpy(dtype=np.float32).reshape(-1, 4),
+                xyxy=association_boxes,
                 confidence=subset.confidence.to_numpy(dtype=np.float32),
                 class_id=np.zeros(len(subset), dtype=int),
                 data={"row_index": np.arange(len(subset))},
