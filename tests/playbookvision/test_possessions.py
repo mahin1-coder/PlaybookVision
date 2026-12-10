@@ -63,3 +63,36 @@ def test_normalization_rotates_left_attacks():
 
 def test_empty_tracking():
     assert segment_possessions(pd.DataFrame(), 30, CFG) == []
+
+
+def test_sustained_uncertainty_ends_confirmed_interval():
+    table = fixture([(0, 19, "Home", 1, 0)])
+    table.loc[table.frame >= 10, "x"] = 47.0
+    result = segment_possessions(table, 10, CFG)
+    assert len(result) == 1
+    assert result[0]["end_frame"] == 9
+    assert result[0]["end_reason"] == "uncertain_offense"
+
+
+def test_visible_ball_breaks_formation_depth_ambiguity():
+    table = fixture([(0, 9, "Home", 1, 0)])
+    table.loc[table.team == "Home", "x"] = 82.0
+    table.loc[table.team == "Away", "x"] = 78.0
+    balls = pd.DataFrame(
+        [
+            dict(
+                frame=f,
+                shot_id=0,
+                track_id=99,
+                team="ball",
+                kind="ball",
+                x=82.0,
+                y=10.0,
+                valid_position=True,
+            )
+            for f in range(10)
+        ]
+    )
+    result = segment_possessions(pd.concat([table, balls], ignore_index=True), 10, CFG)
+    assert len(result) == 1
+    assert result[0]["offense_team"] == "Home"

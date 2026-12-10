@@ -24,3 +24,29 @@ def test_roles_follow_player_through_crossing():
     aligned, _, assignment = align_trajectories(tensor[None])
     role = np.flatnonzero(assignment[0] == 0)[0]
     assert np.allclose(aligned[0, role], tensor[0])
+
+
+def test_role_tensor_rejects_long_occlusion_instead_of_inventing_motion():
+    import pandas as pd
+
+    from playbookvision.roles import resample_possession
+
+    rows = [
+        dict(
+            frame=f,
+            track_id=p,
+            team="Home",
+            kind="player",
+            valid_position=True,
+            normalized_x=60.0 + p * 5,
+            normalized_y=5.0 + p * 8,
+        )
+        for p in range(5)
+        for f in range(30)
+        if not (p == 0 and 10 <= f <= 20)
+    ]
+    pos = dict(start_frame=0, end_frame=29, offense_team="Home")
+    config = dict(seconds=8.0, samples=32, min_coverage=0.5)
+    data, reason = resample_possession(pd.DataFrame(rows), pos, config, fps=10)
+    assert data is None
+    assert reason == "long_track_gap"
