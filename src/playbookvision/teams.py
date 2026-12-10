@@ -11,7 +11,7 @@ from .common import Context, device, iter_frames, write_json, write_table
 from .detect import torso_crop
 
 
-def _clip_features(ctx, tracks):
+def _clip_features(ctx: Context, tracks: pd.DataFrame) -> dict[int, np.ndarray]:
     import cv2
     import torch
     from PIL import Image
@@ -42,7 +42,7 @@ def _clip_features(ctx, tracks):
     return result
 
 
-def run(ctx: Context):
+def run(ctx: Context) -> None:
     import cv2
 
     cfg = ctx.config["teams"]
@@ -60,6 +60,10 @@ def run(ctx: Context):
     if len(eligible) < 2 or len(features[keep]) < 2:
         raise ValueError(
             "Team assignment requires at least two tracks with sufficient observed torso samples"
+        )
+    if np.max(np.ptp(features[keep], axis=0)) < 1e-6:
+        raise ValueError(
+            "Jersey appearances are indistinguishable; use better crops or teams.method=clip"
         )
     fit = KMeans(n_clusters=2, n_init=10, random_state=0).fit(features[keep])
     if len(set(fit.labels_)) != 2:
