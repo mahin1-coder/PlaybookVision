@@ -1,33 +1,42 @@
-# Needs human: external-drive real-footage preflight failed
+# Needs human: SportsMOT source selection failed
 
-The overnight run stopped before baseline analysis, as required. No real-footage measurements, fixes, DEV/EVAL split, demo, or LinkedIn export were produced.
+The latest request replaced the missing-file workflow with an autonomous SportsMOT download. The requested source checks were performed in order and confirmed by a second execution. Acquisition stopped at Step 0, as instructed; there is no real EVAL result, demo, or publishable LinkedIn post.
 
-## Blocking input
+## Exact source results
 
-The required file does not exist at:
+### Hellfire98/sportsmot
 
-`/Volumes/Untitled/playbookvision-data/real_game_01.mp4`
+- `https://huggingface.co/datasets/Hellfire98/sportsmot/resolve/main/splits_txt/basketball.txt` → HTTP 404, body `Entry not found`.
+- `https://huggingface.co/api/datasets/Hellfire98/sportsmot/tree/main/splits_txt` → HTTP 404, body `{"error":"splits_txt does not exist on \"main\""}`.
+- The root tree API succeeds and lists `test`, `train`, `val`, `.gitattributes`, and `README.md`; it does not contain the required category directory.
 
-The same repository script was executed twice; both checks failed on the missing clip. Its SHA-256, duration, FPS, resolution, and evaluation split cannot be measured until the file is present.
+### Lekim89/sportsmot
 
-## Checks that passed
+- `https://huggingface.co/datasets/Lekim89/sportsmot/resolve/main/splits_txt/basketball.txt` → HTTP 404, body `Entry not found`.
+- `https://huggingface.co/api/datasets/Lekim89/sportsmot/tree/main/splits_txt` → HTTP 404, body `{"error":"splits_txt does not exist on \"main\""}`.
+- Its root tree API gives the same directory layout and also lacks the category directory.
 
-- `/Volumes/Untitled` is mounted.
-- The authorized `playbookvision-data` directory is writable: a tiny owned probe was created, written, synced, and removed successfully.
-- The second check measured 12,700,160,000 free bytes (12.700 GB) on the Mac, above the required 8 GB minimum.
-- `data/sample.mp4` is unchanged and still matches the known synthetic checksum. It was not used as a substitute.
+These repositories have accessible frame/sequence trees. The verified failure is the missing authoritative basketball category map; this is not a claim that every sequence lacks GT. An incomplete, capped repository-info listing was not used to claim that files were absent.
 
-Evidence and reproduction:
+### MCG-NJU/SportsMOT
 
-- [First preflight](runs/real-01/PREFLIGHT_1.md)
-- [Confirmatory preflight](runs/real-01/PREFLIGHT_2.md)
-- [Preflight script](scripts/real_preflight.py)
-- [Input status](runs/real-01/INPUT.md)
+Skipped under the explicit condition “only if an HF login already exists.” No configured HF token environment variable or standard cached active/stored token was found. No login was created, no credential was requested, and no authenticated download was attempted. Public search indexing of an official split is not a reason to disregard that access condition.
 
-## What to do
+## Saved, reproducible evidence
 
-Place your real broadcast at the exact external-drive path above, then rerun the overnight brief. Do not replace `data/sample.mp4`. No court-label request is justified yet because the real-footage court stage has not run.
+Script: `scripts/check_sportsmot_sources.py`.
 
-Keep all subsequent heavy outputs in `/Volumes/Untitled/playbookvision-data/runs/real-01/`. Existing local parquet files in `runs/real-01/` came from an earlier synthetic-input attempt and are not real-footage results.
+- `/Volumes/Untitled/playbookvision-data/sportsmot/acquisition-check-1.json`
+- `/Volumes/Untitled/playbookvision-data/sportsmot/acquisition-check-2.json`
 
-After a successful real run, the remaining requested deliverables include the EVAL report, an accepted-homography-only DRAFT demo, a LinkedIn-ready video, and a post draft grounded in the actual measurements. No GitHub push was performed; pushing remains a later action.
+The records include exact HTTP status/body, response SHA-256 values, root paths, and the skipped-official-source reason. Both checks agree on the blocker. No frame or GT payload was downloaded, and no football or volleyball footage was fetched.
+
+## What would unblock the run
+
+A permitted source must provide the real `splits_txt/basketball.txt`, or the official source must become eligible through an already configured HF login. The mirror owner can restore the missing metadata; alternatively, a subsequent instruction can explicitly permit another authoritative metadata source. Do not invent a basketball split from filenames, silently select a visual sample, or treat synthetic footage as a substitute.
+
+No court labels are requested at this point: the real footage has not reached registration. The game-level DEV/EVAL split, TrackEval metrics, downstream smoke test, and video/post deliverables remain unexecuted. No GitHub push occurred.
+
+## Verification environment note
+
+The source checker itself ran twice successfully to its expected acquisition-failure exit, and its eight source-selection tests passed. The full existing CV test suite and a Git-diff check stalled in local file reads/mmap, were sampled, and were terminated rather than being reported as passing. See `runs/real-01/SOURCE_CHECKS.md`. No cache/Git objects or user data were deleted to work around this condition.

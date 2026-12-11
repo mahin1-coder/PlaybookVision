@@ -1,15 +1,28 @@
-# Real footage input — blocked at preflight
+# SportsMOT input acquisition — blocked
 
-Requested source: `/Volumes/Untitled/playbookvision-data/real_game_01.mp4`
+No usable source was selected under the requested selection/access conditions. No basketball frame/GT payload was downloaded. The source check was run twice using `scripts/check_sportsmot_sources.py`; evidence is saved on the external drive:
 
-Status: **Missing**, confirmed by two executions of `scripts/real_preflight.py`.
+- `/Volumes/Untitled/playbookvision-data/sportsmot/acquisition-check-1.json`
+- `/Volumes/Untitled/playbookvision-data/sportsmot/acquisition-check-2.json`
 
-| Required metadata | Value |
+| Source, in requested order | Result |
 | --- | --- |
-| SHA-256 | Unavailable: source absent |
-| Duration | Unavailable: source absent |
-| FPS | Unavailable: source absent |
-| Resolution | Unavailable: source absent |
-| DEV / EVAL boundary | Not established: cannot determine frame count |
+| Hellfire98/sportsmot | Required `splits_txt/basketball.txt` and its directory API both return HTTP 404 |
+| Lekim89/sportsmot | Same required-file and directory HTTP 404 errors |
+| MCG-NJU/SportsMOT | Not attempted: no existing HF login; user restricted this source to an existing login |
 
-See [the confirmatory preflight](PREFLIGHT_2.md). No source footage was downloaded, substituted, overwritten, or deleted. The real pipeline was not started. Local parquet artifacts left from a prior synthetic-input attempt are not evidence from this requested run.
+The successful root tree requests show mixed-sport frame collections without the required sport-category map. No sport was inferred and no unofficial category list was invented. See [NEEDS_HUMAN.md](../../NEEDS_HUMAN.md) for exact URLs and response bodies.
+
+## Size and integrity
+
+This attempt downloaded **0 dataset files / 0 dataset payload bytes**, as recorded in both acquisition checks. JSON source-check records are metadata evidence, not acquired footage. Response SHA-256 values are present in those records. There is no acquired-frame/GT checksum manifest to validate, no MP4 conversion, and no measured duration/FPS/resolution for a selected basketball sequence.
+
+The existing `data/sample.mp4` is the previous synthetic fixture and was not modified or substituted. Earlier local parquet artifacts under this run name are not SportsMOT results.
+
+## License and attribution reference
+
+The requested research dataset is described as **CC BY-NC 4.0**, requiring attribution and noncommercial use. The [official project](https://github.com/MCG-NJU/SportsMOT#terms) additionally states that dataset redistribution requires prior written permission. No dataset redistribution or posting was performed. The [first mirror card](https://huggingface.co/datasets/Hellfire98/sportsmot) identifies itself as a convenience mirror; its documented example layout did not establish that the required files actually existed.
+
+Citation: Yutao Cui, Chenkai Zeng, Xiaoyu Zhao, Yichun Yang, Gangshan Wu, and Limin Wang. *SportsMOT: A Large Multi-Object Tracking Dataset in Multiple Sports Scenes*. ICCV 2023. [Paper](https://arxiv.org/abs/2304.05170).
+
+Planned video credit, if acquisition/evaluation later succeeds: “Footage: SportsMOT (Cui et al., ICCV 2023), CC BY-NC 4.0.”
