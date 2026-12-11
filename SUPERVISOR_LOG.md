@@ -18,3 +18,7 @@ No footage was downloaded (the brief forbids it). `runs/real-01/INPUT.md` was no
 None run. Without a real clip there's nothing to diagnose. Every planned step (baseline, fix loop, downstream, demo, report) depends on that clip.
 
 See `NEEDS_HUMAN.md`.
+
+## External-drive retry, 2026-12-10: preflight failed
+
+The updated requested path is `/Volumes/Untitled/playbookvision-data/real_game_01.mp4`. The volume is now mounted and the authorized project directory passed a create/write/fsync probe. Two executions of `scripts/real_preflight.py` found the clip absent; their saved Markdown outputs are in `runs/real-01/PREFLIGHT_1.md` and `PREFLIGHT_2.md`. The second check measured 12.700 GB free on the Mac, above the requested floor. Synthetic fixture integrity passed. No real pipeline, DEV/EVAL analysis, fix loop, test workload, render, download, Kaggle job, or GitHub push was started. Updated NEEDS_HUMAN.md identifies the exact input action. Old local synthetic-attempt artifacts must not be mistaken for this external run.
