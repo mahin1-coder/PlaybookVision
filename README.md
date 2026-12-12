@@ -1,211 +1,62 @@
-# CAV Camera Perception Dashboard
+# PlaybookVision
 
-**PlaybookVision** is also available in this repository: a Python pipeline for basketball court tracking, recurring-play clustering, and 1080p demo rendering. See [the PlaybookVision setup, labeling, training, and evaluation guide](docs/PLAYBOOKVISION.md). Install it separately with `pip install -e '.[test]'` and run `pbv run broadcast.mp4 --out runs/game`.
-
-A real-time perception dashboard I built for connected and autonomous vehicle (CAV) research. Plug in a USB camera and it runs a full multi-panel pipeline — object detection, tracking, depth estimation, a bird's-eye-view world map, and V2X message simulation, all in one window.
-
----
-
-## What it looks like
-
-```
-┌──────────────┬──────────────────────────┬──────────────┐
-│  RAW CAMERA  │                          │   DETECTION  │
-│   + FPS      │    BEV WORLD MAP         │   YOLO11     │
-│              │    (pseudo-3D)           │   + Action   │
-├──────────────┤                          ├──────────────┤
-│ SLAM/DEPTH   │                          │   TRACKING   │
-│  FEATURES    │                          │   + TRAILS   │
-└──────────────┴──────────────────────────┴──────────────┘
-```
-
-**Top-left** — raw camera feed with live FPS  
-**Bottom-left** — ORB keypoints on Canny edges (SLAM-style), switches to MiDaS depth colormap if the depth model loads  
-**Centre** — bird's-eye-view world map: objects projected top-down with distance, trails, and prediction arrows  
-**Top-right** — YOLO11 detections with track IDs and estimated distances  
-**Bottom-right** — tracking panel with fading trails and linear motion extrapolation  
-
-Decision banner shows: `NOMINAL` / `CAUTION` / `SLOW_DOWN` / `STOP` / `WAIT` / `PROCEED`
-
----
-
-## Getting started
-
-> I use Conda on macOS Apple Silicon — here's the setup that worked for me:
+An offline Python research pipeline for player tracking, ball candidates, estimated court coordinates, and exploratory offensive-play analysis from basketball broadcasts.
 
 ```bash
-git clone https://github.com/mahin1-coder/CAV-camera.git
-cd CAV-camera
-conda create -n cav-perception python=3.11 -y
-conda activate cav-perception
-pip install -r requirements.txt
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -e '.[test]'
+pbv run /path/to/game.mp4 --out /path/to/run
+# MOV inputs work through the same command:
+pbv run /path/to/game.mov --out /path/to/another-run
 ```
 
-If you prefer a plain venv:
+No per-video configuration is required. Automatic device selection prefers CUDA, then Apple MPS, then CPU; `--device cpu` selects CPU explicitly. The first real run downloads the DEV-trained on-court player detector, a separate original COCO ball detector, and the published train-only KaliCalib court model. The player model uses native 640-pixel inference; see [its model card](MODEL_CARD.md). Keep the run directory on a drive with enough space. `PBV_MODEL_DIR=/path/to/models` selects the shared model cache.
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-```
+**Research prototype:** accepting a video does not guarantee accurate calibration or play recognition. Court estimates require visible evidence; unavailable coordinates stay invalid, while image-space tracking continues. Videos without a recognizable main-court view exit with a clear message and saved diagnostics. Default Team A/B labels are anonymous jersey-color groups, not identified rosters. Referees and occlusion remain difficult. Read the [real-footage evaluation](runs/real-01/FINAL_REPORT.md) before interpreting outputs.
 
-**macOS camera permission:** System Settings → Privacy & Security → Camera → enable Terminal (one-time).
+## Outputs
 
----
-
-## Running
-
-```bash
-python main.py --camera 0
-```
-
-Other flags:
-
-| Flag | What it does |
+| Artifact | Meaning |
 |---|---|
-| `--camera 1` | use a different camera index |
-| `--conf 0.45` | stricter detection confidence |
-| `--no-v2x` | skip V2X message output |
-| `--no-log` | don't write CSV/JSONL logs |
-| `--save-output` | auto-save every frame to `outputs/` |
+| `tracking.parquet` | Per-frame boxes, local track IDs, anonymous team, court x/y, validity and observation flags |
+| `court_status.json`, `court_anchors.json` | Calibration availability, model provenance and rejection evidence |
+| `possessions.json` | Heuristic offensive segments with frame ranges |
+| `roles.npz`, `roles.json` | Five-role alignment for usable possessions |
+| `playbook/` | Candidate clusters, medoid trajectories, action tags and diagrams |
+| `demo.mp4` | 1080p broadcast overlay plus a live court panel |
+| `.cache/` | Content-verified stage completion manifests |
 
-Keys: **`q`** or **`ESC`** to quit, **`s`** to save a screenshot.  
-Screenshots go to `outputs/cav_<timestamp>.jpg`.
+Court coordinates use the configured 94 × 50 NBA template in feet by default. Mapping FIBA or college footage into that template is approximate; it is not verified physical metrology. Ball coordinates project its image center onto the floor and cannot recover its height. Low internal fitting residuals are not independent calibration accuracy.
 
----
-
-## Making the detector better
-
-The project now has a full improvement loop: capture real frames, use YOLO detections to produce pseudo-labels, convert those labels into Ultralytics YOLO format, fine-tune, evaluate, then deploy the best weights back into `configs/config.yaml`.
-
-1. Collect frames and detections:
+## Re-run individual stages
 
 ```bash
-python main.py --camera 0 --capture-frames
+pbv shots game.mp4 --out runs/game
+pbv court game.mp4 --out runs/game
+pbv track game.mp4 --out runs/game
+pbv run game.mp4 --out runs/game        # reuse valid artifacts
+pbv run game.mp4 --out runs/game --force
 ```
 
-This writes raw frames to `datasets/raw_frames/` and detections to `logs/detections.jsonl`.
+Available stages: `shots`, `court`, `detect`, `track`, `teams`, `project`, `possessions`, `roles`, `plays`, `render`. A stage builds its prerequisites. `--force` on a stage rebuilds that target; changed inputs, configuration, source or artifacts invalidate the cache. Use distinct output directories for concurrent runs.
 
-2. Build a YOLO dataset:
+Optional YAML configuration controls team names/colors, model paths, court dimensions and thresholds. The default `court.method: auto` uses the published planar-grid model and bounded floor-motion propagation. `classical` preserves the Hough/template baseline; it is unreliable on real broadcasts. `pose` supports the repository's own 27-landmark training schema. Do not substitute a model with a different landmark order.
+
+## Tests and evaluation
 
 ```bash
-python tools/build_yolo_dataset.py \
-  --frames datasets/raw_frames \
-  --detections logs/detections.jsonl \
-  --out datasets/cav_yolo \
-  --min-conf 0.55
+pytest -q
+# Install a local copy of official TrackEval for the optional metric integration tests:
+PBV_TRACKEVAL_PATH=/path/to/TrackEval pytest -q
 ```
 
-3. Fine-tune YOLO:
+The suite checks projection math, cache integrity, possession segmentation, role assignment, DTW clustering, failure handling, and known tracking-metric fixtures. Real-footage scripts and the game-level split are documented in [the evaluation guide](docs/REAL_EVALUATION.md). No real footage, SportsMOT annotations or model weights are distributed here. The synthetic fixture generator is available with `python scripts/synthetic_demo.py --help`.
 
-```bash
-python tools/train_yolo.py \
-  --data datasets/cav_yolo/data.yaml \
-  --model yolo11n.pt \
-  --epochs 80 \
-  --imgsz 640
-```
+For custom court-model labeling/training and the original stage reference, see [the detailed guide](docs/PLAYBOOKVISION.md). Automatic operation does not require clicking court points. A short clip is a clustering smoke test; it cannot establish a team's real playbook.
 
-4. Deploy the best model:
+## Licenses
 
-```yaml
-# configs/config.yaml
-model:
-  name: "runs/cav/yolo_cav/weights/best.pt"
-```
+Core PlaybookVision code is AGPL-3.0-or-later. The unmodified KaliCalib network retains CeCILL-2.1; see [third-party notices](THIRD_PARTY.md). SportsMOT footage and annotations are CC BY-NC 4.0 and have separate distribution restrictions. Research videos must retain attribution; the code license does not grant rights to broadcast footage.
 
-Use this loop repeatedly. Good real-world data from your camera usually improves the project more than swapping model names every week.
-
----
-
-## Depth estimation
-
-On first run it downloads **MiDaS_small** (~30 MB via `torch.hub`). If it loads successfully, the bottom-left panel shows a depth colormap instead of the edge/keypoint view. If the download fails or MiDaS errors out, the pipeline falls back to bounding-box-based distance estimation — nothing breaks, you just lose the colormap.
-
-To skip MiDaS entirely:
-```yaml
-# configs/config.yaml
-depth:
-  enabled: false
-```
-
----
-
-## Project structure
-
-```
-├── main.py                      # entry point, main loop
-├── configs/
-│   └── config.yaml              # every tunable parameter lives here
-├── src/
-│   ├── camera.py                # USB capture wrapper
-│   ├── detector.py              # YOLO11n + ByteTrack
-│   ├── tracker.py               # tracker wrapper
-│   ├── depth.py                 # MiDaS depth + bbox fallback
-│   ├── bev_mapper.py            # pseudo-3D bird's-eye-view
-│   ├── dashboard.py             # 5-panel compositor
-│   ├── decision_engine.py       # simple state machine (NOMINAL → STOP)
-│   ├── v2x.py                   # simulated BSM / DOM / ISM messages
-│   ├── logger.py                # CSV + JSONL writer
-│   └── utils.py                 # FPS counter, config loader
-├── tools/
-│   ├── build_yolo_dataset.py    # logs + frames → YOLO dataset
-│   └── train_yolo.py            # fine-tune/evaluate YOLO
-├── logs/                        # detections.csv + detections.jsonl
-└── outputs/                     # saved screenshots
-```
-
----
-
-## Config
-
-Everything tunable is in `configs/config.yaml`. The main ones:
-
-```yaml
-model:
-  confidence: 0.35           # lower = more detections, more false positives
-  tracker: "bytetrack.yaml"
-
-classes:
-  ids: null                  # null = all 80 COCO classes
-
-depth:
-  enabled: true
-  every_n_frames: 5          # only run MiDaS every 5 frames to save compute
-
-bev:
-  max_range_m: 20.0          # how far the world map shows
-```
-
----
-
-## Logs
-
-Every detection is written to two files at the same time:
-- `logs/detections.csv` — easy to open in Excel / pandas
-- `logs/detections.jsonl` — one JSON object per line, good for downstream processing
-
-Both are flushed cleanly when you quit.
-
----
-
-## Ubuntu / Jetson
-
-```bash
-git clone https://github.com/mahin1-coder/CAV-camera.git
-cd CAV-camera
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-python main.py --camera 0
-```
-
-Camera permission: `sudo usermod -aG video $USER` then re-login.
-
-Jetson: install the PyTorch wheel for your JetPack version *before* running pip, so you get accelerated inference on the depth model.
-
----
-
-## Honest caveats
-
-- The BEV map is **not real SLAM**. It projects objects using estimated distance + horizontal frame position. It looks like SLAM but there's no loop closure, no pose graph — it's a visualisation tool.
-- V2X messages (BSM, DOM, ISM) are printed to stdout for demo purposes. There's no actual DSRC or C-V2X radio involved.
-- Distance numbers are rough. For anything real, calibrate your focal length with a checkerboard or swap in a stereo camera / LiDAR.
+The original CAV camera-dashboard files are preserved. Their previous setup is in [the legacy guide](docs/LEGACY_CAV.md); its optional dependencies are in `requirements-cav.txt`.

@@ -5,8 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from .calibration_auto import floor_polygon as court_floor_polygon
 from .common import Context, device, iter_frames, write_table
 from .court import project_points
+from .models import player_model_path
 
 DETECTION_COLUMNS = [
     "frame",
@@ -95,15 +97,20 @@ def run(ctx: Context):
     if cfg["backend"] == "yolo":
         from ultralytics import YOLO
 
-        model = YOLO(cfg["model"])
-        ball_model = YOLO(cfg["ball_model"]) if cfg["ball_model"] else None
+        model = YOLO(player_model_path(ctx, cfg["model"]))
+        ball_model = YOLO(player_model_path(ctx, cfg["ball_model"])) if cfg["ball_model"] else None
     meta = pd.read_parquet(ctx.path("frames.parquet")).set_index("frame")
     homographies = pd.read_parquet(ctx.path("homographies.parquet")).set_index("frame")
     rows = []
     for i, frame in iter_frames(ctx):
-        if not meta.loc[i].main_view or not homographies.loc[i].valid:
+        if not meta.loc[i].main_view:
             continue
-        matrix = np.asarray(homographies.loc[i, "h"]).reshape(3, 3)
+        matrix = (
+            np.asarray(homographies.loc[i, "h"]).reshape(3, 3)
+            if homographies.loc[i].valid
+            else None
+        )
+        floor_polygon = court_floor_polygon(frame) if matrix is None else None
         boxes = synthetic_boxes(frame, ctx.config) if cfg["backend"] == "synthetic" else []
         if model is not None:
             predictors = [
@@ -143,12 +150,24 @@ def run(ctx: Context):
                 continue
             x1, y1, x2, y2 = map(float, box)
             point = [(x1 + x2) / 2, y2 if kind == "player" else (y1 + y2) / 2]
-            x, y = project_points([point], matrix)[0]
+            x, y = (np.nan, np.nan) if matrix is None else project_points([point], matrix)[0]
             margin = court["margin_ft"]
-            if not np.isfinite([x, y]).all() or not (
-                -margin <= x <= court["length"] + margin and -margin <= y <= court["width"] + margin
-            ):
-                continue
+            if matrix is not None:
+                if not np.isfinite([x, y]).all() or not (
+                    -margin <= x <= court["length"] + margin
+                    and -margin <= y <= court["width"] + margin
+                ):
+                    continue
+            elif kind == "player" and floor_polygon is not None:
+                import cv2
+
+                # Ground contact must lie near visible floor. The image margin follows
+                # bbox height because feet units are unavailable without calibration.
+                distance = cv2.pointPolygonTest(
+                    floor_polygon.astype(np.float32), tuple(map(float, point)), True
+                )
+                if distance < -0.1 * (y2 - y1):
+                    continue
             crop = torso_crop(frame, box)
             stripe = referee_score(crop) if kind == "player" else 0.0
             if stripe >= cfg["referee_threshold"]:

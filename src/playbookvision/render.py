@@ -345,7 +345,7 @@ def run(ctx: Context):
                 x = half + margin + i * panel_width // 2
                 cv2.circle(canvas, (x + 8, height - 48), 7, color, -1, cv2.LINE_AA)
                 text(canvas, name, (x + 24, height - 42), 0.55)
-            if rows.empty:
+            if rows.empty or not rows.valid_position.any():
                 text(
                     canvas,
                     "Court registration / main view unavailable",
@@ -358,12 +358,13 @@ def run(ctx: Context):
             while output_frame < target_count:
                 writer.write(canvas)
                 output_frame += 1
-        clusters = playbook["clusters"][: cfg["montage_top"]]
+        insufficient = playbook.get("insufficient_data", False)
+        clusters = [] if insufficient else playbook["clusters"][: cfg["montage_top"]]
         card = title_card(
             width,
             height,
             "Playbook",
-            f"{len(clusters)} recurring sets | prototypes and heuristic action tags",
+            playbook.get("evidence_status", "Exploratory prototypes; tactical validity unverified"),
         )
         for _ in range(title_count):
             writer.write(card)
@@ -392,7 +393,10 @@ def run(ctx: Context):
                 width,
                 height,
                 "More possessions needed",
-                "No repeated set met the configured cluster size and coverage thresholds",
+                playbook.get(
+                    "evidence_status",
+                    "No repeated set met the configured cluster size and coverage thresholds",
+                ),
             )
             for _ in range(title_count * 2):
                 writer.write(card)

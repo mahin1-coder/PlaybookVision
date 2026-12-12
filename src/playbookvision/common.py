@@ -111,7 +111,9 @@ def device(config: dict) -> str:
         return requested
     import torch
 
-    return "0" if torch.cuda.is_available() else "cpu"
+    if torch.cuda.is_available():
+        return "0"
+    return "mps" if torch.backends.mps.is_available() else "cpu"
 
 
 def contiguous_runs(frames: np.ndarray, max_gap: int = 1) -> list[np.ndarray]:

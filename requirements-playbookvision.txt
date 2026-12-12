@@ -1,10 +1,10 @@
-numpy>=1.26,<3
+numpy>=1.26,<2
 scipy>=1.11,<2
 scikit-learn>=1.4,<2
 pandas>=2.2,<3
 pyarrow>=14,<25
 opencv-python>=4.9,<5
-ultralytics>=8.3,<9
+ultralytics>=8.4.233,<9
 # Keep the supervision ByteTrack API (removed in 0.31).
 supervision==0.26.1
 hdbscan>=0.8.40,<0.9

@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 
-from .common import Context, device, iter_frames, read_json, write_table
+from .common import Context, device, iter_frames, read_json, write_json, write_table
 
 Registration = tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], float]
 
@@ -281,6 +281,10 @@ def run(ctx: Context):
     import cv2
 
     cfg = ctx.config["court"]
+    if cfg["method"] == "auto" and not cfg["calibration"]:
+        from .calibration_auto import run as automatic_run
+
+        return automatic_run(ctx)
     frames = pd.read_parquet(ctx.path("frames.parquet")).set_index("frame")
     landmarks = court_keypoints(cfg["length"], cfg["width"])
     labels = read_json(Path(cfg["calibration"])) if cfg["calibration"] else {"frames": []}
@@ -388,7 +392,20 @@ def run(ctx: Context):
             )
         )
     table = write_table(ctx.path("homographies.parquet"), rows)
-    if not table.valid.any():
-        raise ValueError(
-            "No reliable court registration. Run pbv label and set court.calibration, or train a court pose model."
-        )
+    write_json(
+        ctx.path("court_status.json"),
+        {
+            "accepted_frames": int(table.valid.sum()),
+            "processed_frames": len(table),
+            "projection_available": bool(table.valid.any()),
+            "note": "Image-space tracking continues without court coordinates; classical estimates require visual validation.",
+        },
+    )
+    write_json(
+        ctx.path("court_anchors.json"),
+        {
+            "source": cfg["method"],
+            "anchors": [],
+            "warning": "Internal residuals are not independent court ground truth.",
+        },
+    )

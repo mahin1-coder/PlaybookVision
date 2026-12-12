@@ -88,5 +88,5 @@ def run(ctx: Context):
     )
     if not table.main_view.any():
         raise ValueError(
-            "No main-court frames detected. Inspect frames.parquet and tune shots thresholds."
+            "No main-court view found. Use a broadcast segment showing the court and players; view diagnostics were saved to frames.parquet."
         )

@@ -50,6 +50,8 @@ def main():
     p.add_argument("--experiments", type=Path, required=True)
     p.add_argument("--generalization", type=Path, required=True)
     p.add_argument("--failures", type=Path, required=True)
+    p.add_argument("--window", type=Path, required=True)
+    p.add_argument("--unscored", type=Path, required=True)
     p.add_argument("--test-log", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--repository", default="https://github.com/mahin1-coder/PlaybookVision")
@@ -65,6 +67,12 @@ def main():
     tests = a.test_log.read_text()
     match = re.search(r"(\d+) passed", tests)
     assert match and "FAILED " not in tests
+    window = read(a.window / "metrics.json")
+    assert (a.window / "metrics.json").read_bytes() == (
+        a.window / "metrics-confirm-1.json"
+    ).read_bytes()
+    window_review = read(a.window / "visual_review.json")
+    unscored = read(a.unscored)
     headlines = headline_lines(best)
     t = best["tracking"]
     text = [
@@ -80,7 +88,7 @@ def main():
         "",
         f"The fixed seed-42 split groups entire video IDs, not adjacent clips. All {best['frames']} frames of all {best['sequences']} publicly GT-backed EVAL clips are scored, including missing predictions. These clips represent {best['games']} games, covering FIBA/college footage rather than an NBA accuracy benchmark. The broader dataset contains 80 basketball clips / 18 games; 50 official-test clips have no public GT. The download, hashes and exact split are in INPUT.md and SPLIT.md.",
         "",
-        "The player detector is trained only on published DEV boxes. Internal weight selection uses a separate DEV game; input-size selection uses DEV only. No court labels were invented or clicked. Published pretrained models can have unknown training overlap with the underlying broadcasts; game holdout here is a holdout from our own training/tuning, not a proof of globally disjoint pretraining. No external-dataset generalization claim is made.",
+        "The player detector is trained only on published DEV boxes. Internal weight selection uses a separate DEV game; input-size selection uses DEV only. No court labels were invented or clicked. Published pretrained models can have unknown training overlap with the underlying broadcasts; game holdout here is a holdout from our own training/tuning, not a proof of globally disjoint pretraining. No external-dataset generalization claim is made. EVAL is reused for the declared keep/reject gate across the reported trials; these are validation estimates, not a separate untouched final test.",
         "",
         f"Official TrackEval revision: `12c8791b303e0a0b50f753af204249e622d0281a`. HOTA is averaged over its standard 19 localization thresholds; MOTA/IDF1 use the official implementation. Detection precision/recall use one-to-one matching at IoU 0.5, not mAP. Metrics were recomputed twice from saved predictions and matched exactly. Best metric SHA-256: `{hashlib.sha256((a.best / 'metrics.json').read_bytes()).hexdigest()}`. Inference used Apple MPS; CPU compatibility is tested separately. CUDA is implemented but was not hardware-tested.",
         "",
@@ -143,6 +151,22 @@ def main():
         text.append(
             f"| {g['game']} | {g['sequences']} | {100 * g['detection_precision_iou_05']:.2f}% | {100 * g['detection_recall_iou_05']:.2f}% | {q['HOTA']:.2f} | {q['MOTA']:.2f} | {q['IDF1']:.2f} | {q['ID_switches']} | {g['accepted_homography_percent_of_main']:.2f}% |"
         )
+    text += [
+        "",
+        "## Fixed 30-second tracking review",
+        "",
+        f"Source `{window['sequence']}`, frames 0–{window['frames'] - 1}, 0–30s: official ID switches {window['tracking']['ID_switches']}, HOTA {window['tracking']['HOTA']:.2f}, MOTA {window['tracking']['MOTA']:.2f}, IDF1 {window['tracking']['IDF1']:.2f}. These are window metrics, separate from the full-cohort headline scores. The same baseline window had 63 official switches. The prediction/GT diagnostic video is not used in the public showcase.",
+        "",
+        f"Review video: `{a.window / 'review.mp4'}`; visual review: `{a.window / 'visual_review.json'}`.",
+        "",
+        *[f"- {finding}" for finding in window_review.get("findings", [])],
+        "",
+        "## Extra held-out games without public GT",
+        "",
+        f"Operational checks on {unscored['clips']} additional EVAL clips / {unscored['games']} games / {unscored['source_frames']} frames: {unscored['completed']} complete, {unscored['failed']} failed, {unscored['missing']} missing. Court acceptance: {unscored['accepted_homography_percent_of_main']}% of main-view frames. This is coverage, not accuracy. No detection precision/recall, HOTA, MOTA, IDF1 or ID switches can be scored without GT. These clips are not added to the headline accuracy cohort.",
+        "",
+        f"Per-clip coverage and failures: `{a.unscored}`. This adds game diversity within SportsMOT; it is not an external-dataset validation.",
+    ]
     text += [
         "",
         "## Possession timestamp index",

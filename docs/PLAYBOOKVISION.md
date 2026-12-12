@@ -1,3 +1,7 @@
+Current stock models: DEV-trained on-court YOLO11n at 640 pixels, separate original COCO ball candidates, and automatic KaliCalib court registration with abstention. CPU/CUDA/Apple MPS are supported; no per-video configuration or manual court clicks are required. Read the root README and MODEL_CARD.md for current defaults and the final report for measured limitations.
+
+> Version 0.2 note: the no-config CLI uses automatic published-grid calibration with explicit abstention. The historical classical configuration below is an optional baseline and is unreliable on the real footage reviewed here. See the root README and REAL_EVALUATION.md for current behavior and limitations. Custom 27-point pose training remains supported; automatic operation does not require manual court clicks.
+
 # PlaybookVision
 
 A Python 3.11 pipeline that reconstructs recurring offensive sets from a basketball broadcast. It detects main-camera views, registers an NBA court, tracks players and the ball, assigns jersey-based teams, segments possessions, aligns five offensive roles, clusters trajectories with DTW, and exports a 1080p split-screen showcase and coaching diagrams.

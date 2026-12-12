@@ -190,8 +190,13 @@ def score(a):
     checks = []
     shot_checks = []
     for r in shots:
-        t = pd.read_parquet(a.runs / r["sequence"] / "frames.parquet")
-        pred = bool(t.set_index("frame").loc[r["frame"], "main_view"])
+        frame_path = a.runs / r["sequence"] / "frames.parquet"
+        t = pd.read_parquet(frame_path).set_index("frame") if frame_path.exists() else None
+        pred = (
+            bool(t.loc[r["frame"], "main_view"])
+            if t is not None and r["frame"] in t.index
+            else None
+        )
         shot_checks.append(
             {
                 **r,

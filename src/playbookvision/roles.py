@@ -19,7 +19,7 @@ def learn_roles(positions, max_iterations=50, tolerance=0.001):
     if positions.ndim != 3 or positions.shape[1:] != (5, 2) or not np.isfinite(positions).all():
         raise ValueError("Role learning expects finite (N, 5, 2) positions")
     if not len(positions):
-        return np.empty((5, 2)), np.empty((0, 5), dtype=int)
+        return np.full((5, 2), np.nan), np.empty((0, 5), dtype=int)
     centers = (
         KMeans(n_clusters=5, n_init=10, random_state=0)
         .fit(positions.reshape(-1, 2))
@@ -120,7 +120,7 @@ def run(ctx: Context):
         )
         ordered_ids = np.take_along_axis(np.asarray(track_ids), assignment, axis=1)
     else:
-        aligned, centers, ordered_ids = raw, np.empty((5, 2)), np.empty((0, 5), dtype=int)
+        aligned, centers, ordered_ids = raw, np.full((5, 2), np.nan), np.empty((0, 5), dtype=int)
     save_npz(
         ctx.path("roles.npz"),
         trajectories=aligned,

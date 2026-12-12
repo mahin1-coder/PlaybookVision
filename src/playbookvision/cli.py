@@ -11,7 +11,8 @@ import typer
 from .pipeline import STAGES, run_pipeline
 
 app = typer.Typer(
-    no_args_is_help=True, help="Reconstruct recurring basketball sets from a broadcast MP4."
+    no_args_is_help=True,
+    help="Track basketball broadcast MP4/MOV video and estimate court trajectories.",
 )
 
 
@@ -21,9 +22,21 @@ def _execute(video, out, config, force, stage, device, target=False):
         ctx = run_pipeline(
             video, out, config, stage, force, only_force_target=target, device_override=device
         )
-    except (ValueError, RuntimeError, FileNotFoundError, ImportError) as exc:
+    except (ValueError, RuntimeError, OSError, ImportError) as exc:
         typer.echo(f"PlaybookVision: {exc}", err=True)
         raise typer.Exit(1) from exc
+    status_path = ctx.path("court_status.json")
+    if status_path.exists():
+        from .common import read_json
+
+        status = read_json(status_path)
+        if not status.get("projection_available", False):
+            typer.echo(
+                "Court calibration unavailable: image-space tracking is retained; "
+                "2D positions and possession hypotheses are unavailable. "
+                "See court_status.json.",
+                err=True,
+            )
     typer.echo(f"Completed {stage}: {ctx.out}")
 
 
@@ -33,7 +46,9 @@ def run(
     out: Annotated[Path, typer.Option(help="Run directory")] = Path("runs/default"),
     config: Annotated[Path | None, typer.Option(exists=True, dir_okay=False)] = None,
     force: Annotated[bool, typer.Option(help="Rebuild all stages")] = False,
-    device: Annotated[str | None, typer.Option(help="auto, cpu, or CUDA index such as 0")] = None,
+    device: Annotated[
+        str | None, typer.Option(help="auto, cpu, mps, or CUDA index such as 0")
+    ] = None,
 ):
     """Run all stages and produce tracking.parquet, playbook/, and demo.mp4."""
     _execute(video, out, config, force, "render", device)

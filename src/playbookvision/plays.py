@@ -311,6 +311,18 @@ def run(ctx: Context):
             noise_possessions=[str(ids[i]) for i in np.flatnonzero(labels == -1)],
             method=cfg["method"],
             distance="sum of five role-wise Euclidean DTW distances",
-            notes="Action tags and play names are unvalidated geometric heuristics.",
+            possession_count=len(ids),
+            evidence_status=(
+                f"insufficient data ({len(ids)} possessions)"
+                if len(ids) < 20
+                else "exploratory clusters; tactical validity unverified"
+            ),
+            insufficient_data=len(ids) < 20,
+            notes=(
+                "Action tags and play names are unvalidated geometric heuristics. "
+                "The 20-possession reporting floor is a conservative display policy, "
+                "not statistical proof of a real playbook. Clustering is a smoke test "
+                "below that floor. Anonymous teams belong to this source video only."
+            ),
         ),
     )

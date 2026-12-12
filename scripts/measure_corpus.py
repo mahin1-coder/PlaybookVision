@@ -23,13 +23,23 @@ rows = [
     if r["partition"] == a.partition and r["gt_expected"]
 ]
 last = None
+parse_failures = {}
 while True:
     if shutil.disk_usage(Path.home()).free < 8_000_000_000:
         raise SystemExit("Host below 8 GB floor; no new measurement started")
     pending = []
     for r in rows:
         pth = a.runs / r["name"] / "corpus-status.json"
-        status = json.loads(pth.read_text()) if pth.exists() else {}
+        try:
+            status = json.loads(pth.read_text()) if pth.exists() else {}
+            parse_failures.pop(str(pth), None)
+        except (json.JSONDecodeError, FileNotFoundError):
+            parse_failures[str(pth)] = parse_failures.get(str(pth), 0) + 1
+            if parse_failures[str(pth)] >= 3:
+                raise RuntimeError(
+                    f"Status remained unreadable across three polls: {pth}"
+                ) from None
+            status = {}
         if status.get("status") not in ["complete", "failed"]:
             pending.append(r["name"])
     if not pending:

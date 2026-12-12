@@ -42,6 +42,29 @@ def _clip_features(ctx: Context, tracks: pd.DataFrame) -> dict[int, np.ndarray]:
     return result
 
 
+class TeamAssignmentUnavailable(ValueError):
+    """Insufficient appearance evidence to separate two teams."""
+
+
+def _unknown(ctx, table, reason):
+    table = table.copy()
+    table["team"] = np.where(table.kind == "ball", "ball", "unknown")
+    table["team_confidence"] = 0.0
+    write_table(ctx.path("teams.parquet"), table)
+    write_json(
+        ctx.path("teams.json"),
+        {
+            "names": ctx.config["teams"]["names"],
+            "colors": ctx.config["teams"]["colors"],
+            "assignment": {},
+            "lab_centers": [],
+            "track_vote_purity": {},
+            "identity_source": "unavailable",
+            "warning": reason,
+        },
+    )
+
+
 def run(ctx: Context) -> None:
     import cv2
 
@@ -58,18 +81,12 @@ def run(ctx: Context) -> None:
     eligible = counts[counts >= cfg["min_track_samples"]].index
     keep = players.track_id.isin(eligible).to_numpy()
     if len(eligible) < 2 or len(features[keep]) < 2:
-        raise ValueError(
-            "Team assignment requires at least two tracks with sufficient observed torso samples"
-        )
+        raise TeamAssignmentUnavailable("Too few observed tracks to separate two teams reliably")
     if np.max(np.ptp(features[keep], axis=0)) < 1e-6:
-        raise ValueError(
-            "Jersey appearances are indistinguishable; use better crops or teams.method=clip"
-        )
+        raise TeamAssignmentUnavailable("Jersey appearances are indistinguishable")
     fit = KMeans(n_clusters=2, n_init=10, random_state=0).fit(features[keep])
     if len(set(fit.labels_)) != 2:
-        raise ValueError(
-            "Jersey appearances are indistinguishable; provide better crops or use teams.method=clip"
-        )
+        raise TeamAssignmentUnavailable("Jersey appearances are indistinguishable")
     players["cluster"] = fit.predict(features)
     color_centers = np.array(
         [
@@ -111,3 +128,11 @@ def run(ctx: Context) -> None:
             else "anonymous clusters, ordered dark to light",
         ),
     )
+
+
+def run_safe(ctx: Context) -> None:
+    """Keep partial CLI results when a known lack of team evidence prevents fitting."""
+    try:
+        run(ctx)
+    except TeamAssignmentUnavailable as exc:
+        _unknown(ctx, pd.read_parquet(ctx.path("tracks.parquet")), str(exc))

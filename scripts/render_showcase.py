@@ -95,17 +95,26 @@ def segments(data, runs, all_eval):
             )
     candidates.sort(key=lambda r: (-r["seconds"], r["name"], r["start_frame"]))
     chosen = []
-    seen = set()
-    # First diversify games; then fill from distinct clips. Never repeat a source interval.
-    for diverse in [True, False]:
+    seen_games = set()
+    # Diversify games, then clips, then use other disjoint accepted intervals.
+    # Sparse calibration is shown through short honest cuts, never frozen/invalid H.
+    for mode in ["game", "clip", "interval"]:
         for row in candidates:
-            if len(chosen) >= 5:
+            if len(chosen) >= 10 or sum(r["seconds"] for r in chosen) >= 35:
                 break
-            key = row["game"] if diverse else row["name"]
-            if (diverse and key in seen) or any(r["name"] == row["name"] for r in chosen):
+            if mode == "game" and row["game"] in seen_games:
+                continue
+            if mode in ["game", "clip"] and any(r["name"] == row["name"] for r in chosen):
+                continue
+            if any(
+                r["name"] == row["name"]
+                and max(r["start_frame"], row["start_frame"])
+                < min(r["end_frame_exclusive"], row["end_frame_exclusive"])
+                for r in chosen
+            ):
                 continue
             chosen.append(row)
-            seen.add(row["game"])
+            seen_games.add(row["game"])
     if not chosen:
         raise RuntimeError(
             "No accepted EVAL interval long enough for an honest live-court showcase; do not fabricate one."
@@ -118,11 +127,14 @@ def footage(row, data, runs):
     meta = json.loads((root / "run.json").read_text())
     table = pd.read_parquet(root / "tracking.parquet")
     groups = {int(f): g for f, g in table.groupby("frame")}
+    original_names = meta["config"]["teams"]["names"]
+    display_names = ["Team A", "Team B"] if original_names == ["Home", "Away"] else original_names
+    aliases = dict(zip(original_names, display_names, strict=True))
+    table["team"] = table.team.map(aliases).fillna(table.team)
+    groups = {int(f): g for f, g in table.groupby("frame")}
     colors = {
         name: bgr(color)
-        for name, color in zip(
-            meta["config"]["teams"]["names"], meta["config"]["teams"]["colors"], strict=True
-        )
+        for name, color in zip(display_names, meta["config"]["teams"]["colors"], strict=True)
     }
     renderer = CourtRenderer(884, 640)
     trails = defaultdict(deque)
@@ -166,7 +178,12 @@ def footage(row, data, runs):
                 22,
                 "#c0ccdc",
             ),
-            ("Accepted calibration only • trails: 1.5s", (992, 950), 23, "#c0ccdc"),
+            (
+                "Accepted estimates • trails 1.5s • orange: ball candidate",
+                (992, 950),
+                23,
+                "#c0ccdc",
+            ),
         ]
         yield labels(frame, entries)
     cap.release()

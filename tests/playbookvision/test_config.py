@@ -28,3 +28,12 @@ def test_invalid_configs_fail_with_clear_error(tmp_path, content):
     config.write_text(content)
     with pytest.raises(ValueError):
         load_config(config)
+
+
+def test_partial_team_config_keeps_automatic_model_identifiers(tmp_path):
+    path = tmp_path / "teams.yaml"
+    path.write_text("teams:\n  names: [Blue, Gold]\n")
+    cfg = load_config(path)
+    assert cfg["detect"]["model"] == "pbv-player-v1.pt"
+    assert cfg["detect"]["ball_model"] == "yolo11n.pt"
+    assert cfg["teams"]["names"] == ["Blue", "Gold"]

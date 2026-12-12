@@ -40,7 +40,10 @@ last_wait = None
 while a.after_corpus:
     if shutil.disk_usage(pathlib.Path.home()).free < 8_000_000_000:
         raise SystemExit("Mac below 8 GB floor; queued experiment not started")
-    prior = json.loads(a.after_corpus.read_text()) if a.after_corpus.exists() else []
+    try:
+        prior = json.loads(a.after_corpus.read_text()) if a.after_corpus.exists() else []
+    except (json.JSONDecodeError, FileNotFoundError):
+        prior = []
     finished = sum(r.get("status") in ["complete", "failed"] for r in prior)
     if finished >= a.after_count:
         break
@@ -100,13 +103,19 @@ def run(row):
         "status": "complete" if r.returncode == 0 else "failed",
         "out": str(out),
     }
-    (out / "corpus-status.json").write_text(json.dumps(result, indent=2) + "\n")
+    save_status(out / "corpus-status.json", result)
     return result
+
+
+def save_status(path, value):
+    temporary = path.with_suffix(".tmp.json")
+    temporary.write_text(json.dumps(value, indent=2) + "\n")
+    os.replace(temporary, path)
 
 
 results = []
 with concurrent.futures.ThreadPoolExecutor(max_workers=a.workers) as ex:
     for r in ex.map(run, rows):
         results.append(r)
-        (a.out / "corpus-status.json").write_text(json.dumps(results, indent=2) + "\n")
+        save_status(a.out / "corpus-status.json", results)
         print(len(results), "/", len(rows), r["partition"], r["name"], r["status"], flush=True)

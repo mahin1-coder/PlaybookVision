@@ -9,8 +9,12 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-PLAYER_SHA256 = "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1"
-PLAYER_URL = "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt"
+COCO_SHA256 = "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1"
+COCO_URL = "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt"
+PLAYER_SHA256 = "7dab6c646ddd7776e7ecd5c2eb226e08cf5ec70b398ae9b504341a84c21f1bf0"
+PLAYER_URL = (
+    "https://github.com/mahin1-coder/PlaybookVision/releases/download/models-v1/pbv-player-v1.pt"
+)
 
 
 def cache_root(ctx):
@@ -58,7 +62,12 @@ def download_verified(url, path, sha256):
 
 
 def player_model_path(ctx, model):
-    # Pin the default model; explicit custom paths remain under the caller's control.
-    if str(model) == "yolo11n.pt":
-        return str(download_verified(PLAYER_URL, cache_root(ctx) / "yolo11n.pt", PLAYER_SHA256))
+    # Pin distributed research/COCO models; custom paths remain caller-controlled.
+    known = {
+        "pbv-player-v1.pt": (PLAYER_URL, PLAYER_SHA256),
+        "yolo11n.pt": (COCO_URL, COCO_SHA256),
+    }
+    if str(model) in known:
+        url, expected = known[str(model)]
+        return str(download_verified(url, cache_root(ctx) / str(model), expected))
     return model

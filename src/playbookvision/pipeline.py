@@ -27,7 +27,7 @@ STAGES = (
 )
 OUTPUTS = {
     "shots": ["frames.parquet", "shots.json"],
-    "court": ["homographies.parquet"],
+    "court": ["homographies.parquet", "court_status.json", "court_anchors.json"],
     "detect": ["detections.parquet"],
     "track": ["tracks.parquet"],
     "teams": ["teams.parquet", "teams.json"],
@@ -105,7 +105,10 @@ def run_pipeline(
         info = video_info(video)
         ctx = Context(video=video, out=out, config=cfg, **info)
         source = {"path": str(video), "sha256": file_hash(video)}
-        code = {p.name: file_hash(p) for p in Path(__file__).parent.glob("*.py")}
+        code = {
+            str(p.relative_to(Path(__file__).parent)): file_hash(p)
+            for p in Path(__file__).parent.rglob("*.py")
+        }
         assets = {}
         for section, key in [
             ("court", "calibration"),
@@ -162,7 +165,8 @@ def run_pipeline(
             else:
                 log.info("%s: running", stage)
                 manifest_path.unlink(missing_ok=True)
-                import_module(f"playbookvision.{stage}").run(ctx)
+                module = import_module(f"playbookvision.{stage}")
+                (module.run_safe if stage == "teams" else module.run)(ctx)
                 outputs = {name: file_hash(ctx.path(name)) for name in stage_outputs(ctx, stage)}
                 manifest = dict(
                     signature=signature,

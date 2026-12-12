@@ -50,8 +50,7 @@ def run(ctx: Context):
     cfg = ctx.config["track"]
     detections = pd.read_parquet(ctx.path("detections.parquet"))
     frames = pd.read_parquet(ctx.path("frames.parquet"))
-    homographies = pd.read_parquet(ctx.path("homographies.parquet"))
-    valid = set(homographies.loc[homographies.valid, "frame"])
+    valid = set(frames.loc[frames.main_view, "frame"])
     grouped = {int(f): g for f, g in detections.groupby("frame")}
     rows, next_id, shot = [], 1, None
     trackers, mapping, memory = {}, {}, {}
@@ -111,6 +110,10 @@ def run(ctx: Context):
                 cost = np.full((len(unknown), len(candidates)), 1e6)
                 for a, (_, row) in enumerate(unknown):
                     for b, (_, prev) in enumerate(candidates):
+                        if not np.isfinite(
+                            [row["court_x"], row["court_y"], prev["court_x"], prev["court_y"]]
+                        ).all():
+                            continue
                         distance = np.linalg.norm(
                             [row["court_x"] - prev["court_x"], row["court_y"] - prev["court_y"]]
                         )

@@ -67,3 +67,24 @@ htmlcov/
 # ── Environment files ─────────────────────────────────────────────────────────
 .env
 .env.*
+
+# Immutable local experiment snapshots and model caches
+.baseline-source/
+.candidate-*/
+.pbv-models/
+.tmp-install/
+*.pth
+*.parquet
+*.mp4
+*.mov
+
+*.MP4
+*.MOV
+*.npy
+*.npz
+
+.build-wheels/
+
+# Generated source-replay verification and AppleDouble sidecars
+.experiment-verify/
+._*
