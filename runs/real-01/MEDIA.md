@@ -1,8 +1,16 @@
 # Media delivery and verification
 
-## Current match-only edit
+## Current model-output demo
 
-The requested simpler edit is `/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin_matches.mp4`: 48 seconds of real, unannotated match footage from three EVAL games. It has no title cards, statistics slides, tracking boxes, court panel, synthetic scenes or added audio. Only the required SportsMOT attribution is overlaid. Each of the six source intervals is eight seconds. Two full-decode/integrity passes matched. See linkedin-matches-verification.json.
+Current video: `/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin_model.mp4`. It shows actual saved player boxes/IDs over the broadcast and matching court positions/trails when calibration is accepted. Two held-out tracking-only intervals explicitly show calibration unavailable; no coordinates are invented. It is recorded model output at source-video speed, not a claim about inference speed.
+
+Format: 1920 × 1080, H.264, 30 fps, 45.067 seconds. No title cards, statistics slides, narration or added audio. Footage attribution and a small DRAFT marker remain visible. Two complete decode/integrity checks matched. SHA-256: `5f6e1bc48b66624705e17715a47ffe692adb48044030b3310638be2a3e27371d`. See linkedin-model-verification.json.
+
+LINKEDIN_POST.md now contains a job-focused post describing the actual model output and the unchanged EVAL results/limitations. Court intervals are selected for illustration; the video does not imply average calibration coverage. No LinkedIn post has been sent.
+
+## Previous match-only edit
+
+The earlier match-only edit is `/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin_matches.mp4`: 48 seconds of real, unannotated match footage from three EVAL games. It has no title cards, statistics slides, tracking boxes, court panel, synthetic scenes or added audio. Only the required SportsMOT attribution is overlaid. Each of the six source intervals is eight seconds. Two full-decode/integrity passes matched. See linkedin-matches-verification.json.
 
 LINKEDIN_POST.md contains the results and limitations, ready to paste. This raw-footage edit does not visually demonstrate pipeline predictions. The technical DRAFT below is retained separately.
 

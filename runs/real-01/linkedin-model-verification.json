@@ -1,0 +1,17 @@
+{
+  "path": "/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin_model.mp4",
+  "sha256": "5f6e1bc48b66624705e17715a47ffe692adb48044030b3310638be2a3e27371d",
+  "bytes": 37030074,
+  "width": 1920,
+  "height": 1080,
+  "fps": 30.0,
+  "codec": "h264",
+  "fully_decoded_frames": 1352,
+  "duration_seconds": 45.06666666666667,
+  "segments": 12,
+  "eval_games": 3,
+  "actual_prediction_source": "/Volumes/Untitled/playbookvision-data/runs/real-01/round3-native-eval",
+  "no_title_or_results_slides": true,
+  "post_words": 198,
+  "post_sha256": "cb0951dbb063a29fdd1faa51c59313a3125b0b0b86d9cd2468ec93d8aa15fe38"
+}

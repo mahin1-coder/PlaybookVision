@@ -1,0 +1,13 @@
+{
+  "video": "/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin_model.mp4",
+  "sha256": "5f6e1bc48b66624705e17715a47ffe692adb48044030b3310638be2a3e27371d",
+  "method": "Native video_view across the full 45.067-second clip, sampled every five seconds, all pages viewed; no audio track.",
+  "findings": [
+    "Actual predicted player boxes and IDs remain visible on a large broadcast panel throughout; no title or statistics slides.",
+    "The court shows corresponding predicted IDs and fading trails on selected accepted-calibration intervals.",
+    "At 25 and 35 seconds, the NCAA examples retain player boxes while the empty court explicitly says Calibration unavailable.",
+    "The UI is plain typography and neutral colors. DRAFT and SportsMOT attribution remain visible; source scorebugs stay readable.",
+    "Identity fragmentation, anonymous-team errors and approximate court geometry remain limitations; the recorded output is not an inference-speed benchmark."
+  ],
+  "status": "accepted model-output edit"
+}
