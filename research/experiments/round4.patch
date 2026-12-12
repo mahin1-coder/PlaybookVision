@@ -1,0 +1,1879 @@
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -4,7 +4,7 @@
+ 
+ [project]
+ name = "playbookvision"
+-version = "0.1.0"
++version = "0.2.0"
+ description = "Reconstruct recurring basketball sets from broadcast video"
+ readme = "docs/PLAYBOOKVISION.md"
+ requires-python = ">=3.11"
+@@ -36,3 +36,9 @@
+ [tool.ruff.lint]
+ select = ["E4", "E7", "E9", "F", "I", "B"]
+ 
++
++[tool.setuptools.package-data]
++"playbookvision.vendor.kalicalib" = ["LICENSE.txt"]
++
++[tool.ruff.lint.per-file-ignores]
++"src/playbookvision/vendor/**" = ["ALL"]
+--- a/requirements-playbookvision.txt
++++ b/requirements-playbookvision.txt
+@@ -1,4 +1,4 @@
+-numpy>=1.26,<3
++numpy>=1.26,<2
+ scipy>=1.11,<2
+ scikit-learn>=1.4,<2
+ pandas>=2.2,<3
+--- /dev/null
++++ b/src/playbookvision/calibration_auto.py
+@@ -0,0 +1,339 @@
++"""Automatic published-grid calibration with explicit abstention and provenance.
++
++The grid is from CEA-LIST/KaliCalib. Model grid predictions are observations,
++not hand-created labels. Internal fit and optical-flow residuals are not GT error.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import logging
++from pathlib import Path
++
++import cv2
++import numpy as np
++import pandas as pd
++
++from .common import Context, device, iter_frames, write_json, write_table
++from .court import court_line_mask, normalize_homography, project_points, reprojection_error
++
++WEIGHTS_SHA256 = "d3718c40a06cbaf6beb14b669755866b2d7766a9258d431f44521a208951752c"
++WEIGHTS_URL = "https://raw.githubusercontent.com/CEA-LIST/KaliCalib/3b3f52b59e8e38e155ba7e9c681281d44748c173/models/model_test.pth"
++log = logging.getLogger("playbookvision")
++
++
++def field_grid(length=94.0, width=50.0):
++    """Published 7x13 nonuniform planar grid, normalized into the requested court."""
++    rows = []
++    y = 1500.0
++    for j in range(7):
++        rows.extend([[i * length / 12, y * width / 1500] for i in range(13)])
++        y -= 175 + 30 * j
++    return np.array(rows, np.float32)
++
++
++def floor_polygon(image):
++    small = cv2.resize(image, (480, 270))
++    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
++    mask = cv2.inRange(hsv, (5, 20, 55), (40, 255, 255))
++    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
++    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
++    if not contours:
++        return None
++    hull = cv2.convexHull(max(contours, key=cv2.contourArea)).reshape(-1, 2).astype(np.float32)
++    if cv2.contourArea(hull) < 480 * 270 * 0.05:
++        return None
++    return hull * np.array([image.shape[1] / 480, image.shape[0] / 270], np.float32)
++
++
++def geometry_evidence(image, h, length=94.0, width=50.0):
++    height, imwidth = image.shape[:2]
++    scale = 640 / imwidth
++    small = cv2.resize(image, (640, round(height * scale)))
++    try:
++        inverse = np.diag([scale, scale, 1.0]) @ np.linalg.inv(normalize_homography(h))
++    except (ValueError, np.linalg.LinAlgError):
++        return {"valid": False, "reason": "singular_matrix"}
++    corners = np.array([[0, 0, 1], [length, 0, 1], [length, width, 1], [0, width, 1]], float)
++    den = corners @ inverse[2]
++    if np.min(np.abs(den)) < 1e-8 or den.min() < 0 < den.max():
++        return {"valid": False, "reason": "inverse_horizon_inside_court"}
++    xy = corners @ inverse.T
++    xy = xy[:, :2] / xy[:, 2:]
++    quad = xy.astype(np.float32)
++    if not np.isfinite(xy).all() or np.max(np.abs(xy)) > 1e6 or not cv2.isContourConvex(quad):
++        return {"valid": False, "reason": "nonconvex_footprint"}
++    polygon = floor_polygon(small)
++    if polygon is None:
++        return {"valid": False, "reason": "floor_not_visible"}
++    floor = np.zeros(small.shape[:2], np.uint8)
++    cv2.fillConvexPoly(floor, polygon.astype(np.int32), 255)
++    quadmask = np.zeros_like(floor)
++    cv2.fillConvexPoly(quadmask, quad.astype(np.int32), 255)
++    intersection = int(((quadmask > 0) & (floor > 0)).sum())
++    precision = intersection / max(1, int((quadmask > 0).sum()))
++    coverage = intersection / max(1, int((floor > 0).sum()))
++    expected = (
++        cv2.warpPerspective(
++            court_line_mask(length, width),
++            inverse @ np.diag([1 / 8, 1 / 8, 1]),
++            (small.shape[1], small.shape[0]),
++        )
++        > 64
++    )
++    edges = cv2.Canny(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), 60, 140)
++    distance = cv2.distanceTransform((edges == 0).astype(np.uint8), cv2.DIST_L2, 3)
++    visible = expected & (floor > 0)
++    n = int(visible.sum())
++    dist = distance[visible]
++    return {
++        "valid": True,
++        "reason": "geometry_consistent",
++        "visible_line_pixels": n,
++        "line_support": float(np.mean(dist <= 4)) if n else 0.0,
++        "median_edge_distance_px_640": float(np.median(dist)) if n else None,
++        "projected_floor_precision": precision,
++        "floor_coverage": coverage,
++    }
++
++
++def accepts_evidence(ev, min_support=0.6):
++    return bool(
++        ev.get("valid")
++        and ev["visible_line_pixels"] >= 200
++        and ev["projected_floor_precision"] >= 0.8
++        and ev["floor_coverage"] >= 0.4
++        and ev["line_support"] >= min_support
++    )
++
++
++def weights_path(ctx):
++    from .models import cache_root, download_verified
++
++    if ctx.config["court"]["model"]:
++        return Path(ctx.config["court"]["model"])
++    return download_verified(WEIGHTS_URL, cache_root(ctx) / "kalicalib-test.pth", WEIGHTS_SHA256)
++
++
++class GridModel:
++    def __init__(self, path, target):
++        import torch
++
++        from .vendor.kalicalib.model_resnet import makeModel
++
++        self.torch = torch
++        self.target = f"cuda:{target}" if str(target).isdigit() else target
++        self.model = makeModel()
++        self.model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
++        self.model.to(self.target).eval()
++
++    def estimate(self, image, cfg):
++        torch = self.torch
++        small = (
++            cv2.resize(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), (960, 540)).astype(np.float32) / 255
++        )
++        data = (
++            ((small - [0.485, 0.456, 0.406]) / [0.229, 0.224, 0.225])
++            .transpose(2, 0, 1)
++            .astype(np.float32)
++        )
++        with torch.inference_mode():
++            heatmaps = self.model(torch.from_numpy(data)[None].to(self.target))[0].cpu().numpy()
++        ids = heatmaps.argmax(axis=0)
++        source = []
++        world = []
++        for k, point in enumerate(field_grid(cfg["length"], cfg["width"])):
++            yy, xx = np.where(ids == k)
++            if len(xx) >= 3:
++                source.append(
++                    [xx.mean() * 4 * image.shape[1] / 960, yy.mean() * 4 * image.shape[0] / 540]
++                )
++                world.append(point)
++        count = len(source)
++        if count < cfg["auto_min_landmarks"]:
++            return None, {"landmarks": count, "reason": "too_few_model_landmarks"}
++        source = np.float32(source)
++        world = np.float32(world)
++        inverse, inliers = cv2.findHomography(
++            world, source, cv2.RANSAC, 10 * image.shape[1] / 960, maxIters=2000
++        )
++        count_inliers = int(inliers.sum()) if inliers is not None else 0
++        info = {
++            "landmarks": count,
++            "inliers": count_inliers,
++            "inlier_ratio": count_inliers / count,
++            "reason": "insufficient_model_consensus",
++        }
++        if (
++            inverse is None
++            or count_inliers < cfg["auto_min_landmarks"]
++            or count_inliers / count < cfg["min_inlier_ratio"]
++        ):
++            return None, info
++        keep = inliers.ravel().astype(bool)
++        if cv2.contourArea(cv2.convexHull(world[keep])) < 100:
++            return None, {**info, "reason": "model_landmarks_cover_too_little_court"}
++        try:
++            h = normalize_homography(np.linalg.inv(inverse))
++        except (ValueError, np.linalg.LinAlgError):
++            return None, {**info, "reason": "degenerate_model_fit"}
++        error = reprojection_error(h, source[keep], world[keep])
++        if not np.isfinite(error):
++            return None, {**info, "reason": "nonfinite_model_residual"}
++        ev = geometry_evidence(image, h, cfg["length"], cfg["width"])
++        info.update(ev)
++        info["error_ft"] = error
++        if error > cfg["max_error_ft"] or not accepts_evidence(ev, cfg["auto_line_support"]):
++            return None, {**info, "reason": "model_fit_or_line_evidence_rejected"}
++        return (h, source[keep], world[keep], error), {**info, "reason": "accepted_model_anchor"}
++
++
++def propagate(previous, image, h, cfg):
++    old = cv2.cvtColor(previous, cv2.COLOR_BGR2GRAY)
++    new = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
++    polygon = floor_polygon(previous)
++    if polygon is None:
++        return None
++    mask = np.zeros(old.shape, np.uint8)
++    cv2.fillConvexPoly(mask, polygon.astype(np.int32), 255)
++    points = cv2.goodFeaturesToTrack(old, 500, 0.015, 10, mask=mask)
++    if points is None or len(points) < 16:
++        return None
++    nxt, status, _ = cv2.calcOpticalFlowPyrLK(old, new, points, None, winSize=(21, 21), maxLevel=3)
++    if nxt is None:
++        return None
++    back, bst, _ = cv2.calcOpticalFlowPyrLK(new, old, nxt, None, winSize=(21, 21), maxLevel=3)
++    if back is None:
++        return None
++    keep = (
++        (status.ravel() > 0)
++        & (bst.ravel() > 0)
++        & (np.linalg.norm(points.reshape(-1, 2) - back.reshape(-1, 2), axis=1) < 1.5)
++    )
++    if keep.sum() < 16:
++        return None
++    a, b = points.reshape(-1, 2)[keep], nxt.reshape(-1, 2)[keep]
++    motion, inliers = cv2.findHomography(a, b, cv2.RANSAC, 3.0)
++    if motion is None or inliers.sum() < 16 or inliers.mean() < cfg["min_inlier_ratio"]:
++        return None
++    keep = inliers.ravel().astype(bool)
++    try:
++        matrix = normalize_homography(h @ np.linalg.inv(motion))
++    except (ValueError, np.linalg.LinAlgError):
++        return None
++    ev = geometry_evidence(image, matrix, cfg["length"], cfg["width"])
++    if not accepts_evidence(ev, cfg["auto_line_support"]):
++        return None
++    src = b[keep]
++    dst = project_points(a[keep], h)
++    error = reprojection_error(matrix, src, dst)
++    if not np.isfinite(error) or error > cfg["max_error_ft"]:
++        return None
++    return (matrix, src, dst, error), ev
++
++
++def run(ctx: Context):
++    cfg = ctx.config["court"]
++    frames = pd.read_parquet(ctx.path("frames.parquet")).set_index("frame")
++    rows = []
++    anchors = []
++    model_error = None
++    model_sha256 = None
++    try:
++        model_path = weights_path(ctx)
++        model_sha256 = hashlib.sha256(model_path.read_bytes()).hexdigest()
++        model = GridModel(model_path, device(ctx.config))
++    except (OSError, RuntimeError, ValueError) as exc:
++        model = None
++        model_error = str(exc)
++        log.warning("Automatic court model unavailable: %s; preserving image-space tracking", exc)
++    stride = max(1, round(ctx.fps * cfg["auto_stride_seconds"]))
++    max_age = round(ctx.fps * cfg["auto_max_age_seconds"])
++    previous = None
++    last_h = None
++    shot = None
++    last_anchor = -max_age - 1
++    for i, image in iter_frames(ctx):
++        meta = frames.loc[i]
++        result = None
++        ev = {}
++        method = "invalid"
++        reason = "no_main_view"
++        if meta.shot_id != shot or not meta.main_view:
++            previous = None
++            last_h = None
++            last_anchor = -max_age - 1
++        shot = meta.shot_id
++        if meta.main_view:
++            reason = "no_reliable_model_anchor"
++            if model is not None and (
++                i % stride == 0 or (i > 0 and not frames.loc[i - 1].main_view)
++            ):
++                result, info = model.estimate(image, cfg)
++                anchors.append({"frame": i, **info, "accepted": result is not None})
++                if result is not None:
++                    last_anchor = i
++                    method = "kalicalib-model"
++                    ev = info
++            if (
++                result is None
++                and previous is not None
++                and last_h is not None
++                and i - last_anchor <= max_age
++            ):
++                candidate = propagate(previous, image, last_h, cfg)
++                if candidate is not None:
++                    result, ev = candidate
++                    method = "floor-optical-flow"
++            if result is not None:
++                reason = "accepted_estimate"
++        valid = result is not None
++        if valid:
++            h, _, _, error = result
++            last_h = h
++            previous = image
++        else:
++            h = None
++            error = None
++            last_h = None
++            previous = None
++        rows.append(
++            {
++                "frame": i,
++                "valid": valid,
++                "method": method,
++                "error_ft": error,
++                "h": h.ravel().tolist() if h is not None else None,
++                "rejection_reason": None if valid else reason,
++                "anchor_frame": last_anchor if valid else None,
++                "line_support": ev.get("line_support"),
++                "median_edge_distance_px_640": ev.get("median_edge_distance_px_640"),
++            }
++        )
++    write_table(ctx.path("homographies.parquet"), rows)
++    write_json(
++        ctx.path("court_anchors.json"),
++        {
++            "source": "CEA-LIST/KaliCalib@3b3f52b59e8e38e155ba7e9c681281d44748c173",
++            "weights_sha256": model_sha256,
++            "model_error": model_error,
++            "anchors": anchors,
++            "warning": "Learned grid and propagated estimates, not court ground truth. NBA-template normalization is approximate for FIBA courts.",
++        },
++    )
++    n = sum(r["valid"] for r in rows)
++    write_json(
++        ctx.path("court_status.json"),
++        {
++            "accepted_frames": n,
++            "processed_frames": len(rows),
++            "projection_available": n > 0,
++            "model_error": model_error,
++            "note": "Image-space tracking remains available without calibration. Accepted estimates are not independently verified court accuracy.",
++        },
++    )
++    del model
++    import torch
++
++    if torch.backends.mps.is_available():
++        torch.mps.empty_cache()
+--- a/src/playbookvision/cli.py
++++ b/src/playbookvision/cli.py
+@@ -11,7 +11,8 @@
+ from .pipeline import STAGES, run_pipeline
+ 
+ app = typer.Typer(
+-    no_args_is_help=True, help="Reconstruct recurring basketball sets from a broadcast MP4."
++    no_args_is_help=True,
++    help="Track basketball broadcast MP4/MOV video and estimate court trajectories.",
+ )
+ 
+ 
+@@ -24,6 +25,18 @@
+     except (ValueError, RuntimeError, FileNotFoundError, ImportError) as exc:
+         typer.echo(f"PlaybookVision: {exc}", err=True)
+         raise typer.Exit(1) from exc
++    status_path = ctx.path("court_status.json")
++    if status_path.exists():
++        from .common import read_json
++
++        status = read_json(status_path)
++        if not status.get("projection_available", False):
++            typer.echo(
++                "Court calibration unavailable: image-space tracking is retained; "
++                "2D positions and possession hypotheses are unavailable. "
++                "See court_status.json.",
++                err=True,
++            )
+     typer.echo(f"Completed {stage}: {ctx.out}")
+ 
+ 
+@@ -33,7 +46,9 @@
+     out: Annotated[Path, typer.Option(help="Run directory")] = Path("runs/default"),
+     config: Annotated[Path | None, typer.Option(exists=True, dir_okay=False)] = None,
+     force: Annotated[bool, typer.Option(help="Rebuild all stages")] = False,
+-    device: Annotated[str | None, typer.Option(help="auto, cpu, or CUDA index such as 0")] = None,
++    device: Annotated[
++        str | None, typer.Option(help="auto, cpu, mps, or CUDA index such as 0")
++    ] = None,
+ ):
+     """Run all stages and produce tracking.parquet, playbook/, and demo.mp4."""
+     _execute(video, out, config, force, "render", device)
+--- a/src/playbookvision/common.py
++++ b/src/playbookvision/common.py
+@@ -111,7 +111,9 @@
+         return requested
+     import torch
+ 
+-    return "0" if torch.cuda.is_available() else "cpu"
++    if torch.cuda.is_available():
++        return "0"
++    return "mps" if torch.backends.mps.is_available() else "cpu"
+ 
+ 
+ def contiguous_runs(frames: np.ndarray, max_gap: int = 1) -> list[np.ndarray]:
+--- a/src/playbookvision/config.py
++++ b/src/playbookvision/config.py
+@@ -13,7 +13,7 @@
+     "court": {
+         "length": 94.0,
+         "width": 50.0,
+-        "method": "classical",
++        "method": "auto",
+         "model": None,
+         "calibration": None,
+         "propagation": "orb",
+@@ -23,6 +23,10 @@
+         "max_hold_frames": 8,
+         "margin_ft": 3.0,
+         "keypoint_confidence": 0.4,
++        "auto_stride_seconds": 1.0,
++        "auto_max_age_seconds": 2.0,
++        "auto_min_landmarks": 12,
++        "auto_line_support": 0.6,
+     },
+     "shots": {
+         "histogram_threshold": 0.55,
+@@ -38,6 +42,7 @@
+         "ball_class": 32,
+         "confidence": 0.25,
+         "ball_confidence": 0.12,
++        "association_confidence": 0.12,
+         "image_size": 1280,
+         "referee_threshold": 0.65,
+     },
+@@ -148,7 +153,7 @@
+             raise ValueError(f"teams.{key} must contain two #RRGGBB colors")
+     for section, key, choices in [
+         ("detect", "backend", ["yolo", "synthetic"]),
+-        ("court", "method", ["classical", "pose"]),
++        ("court", "method", ["auto", "classical", "pose"]),
+         ("court", "propagation", ["orb", "flow"]),
+         ("teams", "method", ["color", "clip"]),
+         ("plays", "method", ["hdbscan", "agglomerative"]),
+@@ -174,7 +179,12 @@
+     ):
+         raise ValueError("video.max_frames must be a positive integer or null")
+     for section, keys in {
+-        "court": ["max_error_ft"],
++        "court": [
++            "max_error_ft",
++            "auto_stride_seconds",
++            "auto_max_age_seconds",
++            "auto_min_landmarks",
++        ],
+         "shots": ["min_main_frames"],
+         "detect": ["image_size"],
+         "teams": ["min_track_samples"],
+@@ -192,6 +202,15 @@
+         raise ValueError("DTW window must be nonnegative; OCR stride must be positive")
+     if cfg["render"]["fps"] is not None and cfg["render"]["fps"] <= 0:
+         raise ValueError("render.fps must be positive or null")
++    for key in ("confidence", "ball_confidence", "association_confidence", "referee_threshold"):
++        if not 0 < cfg["detect"][key] <= 1:
++            raise ValueError(f"detect.{key} must be in (0, 1]")
++    if cfg["detect"]["association_confidence"] > cfg["detect"]["confidence"]:
++        raise ValueError("detect.association_confidence must not exceed detect.confidence")
++    if not 0 < cfg["court"]["auto_line_support"] <= 1:
++        raise ValueError("court.auto_line_support must be in (0, 1]")
++    if cfg["court"]["auto_min_landmarks"] < 4:
++        raise ValueError("court.auto_min_landmarks must be at least 4")
+     if not 0 < cfg["roles"]["min_coverage"] <= 1:
+         raise ValueError("roles.min_coverage must be in (0, 1]")
+     directions = cfg["possessions"]["team_attacks_right"]
+--- a/src/playbookvision/court.py
++++ b/src/playbookvision/court.py
+@@ -10,7 +10,7 @@
+ import pandas as pd
+ from numpy.typing import ArrayLike, NDArray
+ 
+-from .common import Context, device, iter_frames, read_json, write_table
++from .common import Context, device, iter_frames, read_json, write_json, write_table
+ 
+ Registration = tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], float]
+ 
+@@ -281,6 +281,10 @@
+     import cv2
+ 
+     cfg = ctx.config["court"]
++    if cfg["method"] == "auto" and not cfg["calibration"]:
++        from .calibration_auto import run as automatic_run
++
++        return automatic_run(ctx)
+     frames = pd.read_parquet(ctx.path("frames.parquet")).set_index("frame")
+     landmarks = court_keypoints(cfg["length"], cfg["width"])
+     labels = read_json(Path(cfg["calibration"])) if cfg["calibration"] else {"frames": []}
+@@ -388,7 +392,20 @@
+             )
+         )
+     table = write_table(ctx.path("homographies.parquet"), rows)
+-    if not table.valid.any():
+-        raise ValueError(
+-            "No reliable court registration. Run pbv label and set court.calibration, or train a court pose model."
+-        )
++    write_json(
++        ctx.path("court_status.json"),
++        {
++            "accepted_frames": int(table.valid.sum()),
++            "processed_frames": len(table),
++            "projection_available": bool(table.valid.any()),
++            "note": "Image-space tracking continues without court coordinates; classical estimates require visual validation.",
++        },
++    )
++    write_json(
++        ctx.path("court_anchors.json"),
++        {
++            "source": cfg["method"],
++            "anchors": [],
++            "warning": "Internal residuals are not independent court ground truth.",
++        },
++    )
+--- a/src/playbookvision/detect.py
++++ b/src/playbookvision/detect.py
+@@ -5,8 +5,10 @@
+ import numpy as np
+ import pandas as pd
+ 
++from .calibration_auto import floor_polygon as court_floor_polygon
+ from .common import Context, device, iter_frames, write_table
+ from .court import project_points
++from .models import player_model_path
+ 
+ DETECTION_COLUMNS = [
+     "frame",
+@@ -95,15 +97,20 @@
+     if cfg["backend"] == "yolo":
+         from ultralytics import YOLO
+ 
+-        model = YOLO(cfg["model"])
++        model = YOLO(player_model_path(ctx, cfg["model"]))
+         ball_model = YOLO(cfg["ball_model"]) if cfg["ball_model"] else None
+     meta = pd.read_parquet(ctx.path("frames.parquet")).set_index("frame")
+     homographies = pd.read_parquet(ctx.path("homographies.parquet")).set_index("frame")
+     rows = []
+     for i, frame in iter_frames(ctx):
+-        if not meta.loc[i].main_view or not homographies.loc[i].valid:
++        if not meta.loc[i].main_view:
+             continue
+-        matrix = np.asarray(homographies.loc[i, "h"]).reshape(3, 3)
++        matrix = (
++            np.asarray(homographies.loc[i, "h"]).reshape(3, 3)
++            if homographies.loc[i].valid
++            else None
++        )
++        floor_polygon = court_floor_polygon(frame) if matrix is None else None
+         boxes = synthetic_boxes(frame, ctx.config) if cfg["backend"] == "synthetic" else []
+         if model is not None:
+             predictors = [
+@@ -121,7 +128,11 @@
+                 result = predictor.predict(
+                     frame,
+                     classes=classes,
+-                    conf=min(cfg["confidence"], cfg["ball_confidence"]),
++                    conf=(
++                        cfg["ball_confidence"]
++                        if ball_only
++                        else min(cfg["association_confidence"], cfg["ball_confidence"])
++                    ),
+                     imgsz=cfg["image_size"],
+                     device=device(ctx.config),
+                     verbose=False,
+@@ -139,16 +150,28 @@
+                     )
+                     boxes.append((box, float(score), kind))
+         for box, score, kind in boxes:
+-            if score < cfg["ball_confidence" if kind == "ball" else "confidence"]:
++            if score < cfg["ball_confidence" if kind == "ball" else "association_confidence"]:
+                 continue
+             x1, y1, x2, y2 = map(float, box)
+             point = [(x1 + x2) / 2, y2 if kind == "player" else (y1 + y2) / 2]
+-            x, y = project_points([point], matrix)[0]
++            x, y = (np.nan, np.nan) if matrix is None else project_points([point], matrix)[0]
+             margin = court["margin_ft"]
+-            if not np.isfinite([x, y]).all() or not (
+-                -margin <= x <= court["length"] + margin and -margin <= y <= court["width"] + margin
+-            ):
+-                continue
++            if matrix is not None:
++                if not np.isfinite([x, y]).all() or not (
++                    -margin <= x <= court["length"] + margin
++                    and -margin <= y <= court["width"] + margin
++                ):
++                    continue
++            elif kind == "player" and floor_polygon is not None:
++                import cv2
++
++                # Ground contact must lie near visible floor. The image margin follows
++                # bbox height because feet units are unavailable without calibration.
++                distance = cv2.pointPolygonTest(
++                    floor_polygon.astype(np.float32), tuple(map(float, point)), True
++                )
++                if distance < -0.1 * (y2 - y1):
++                    continue
+             crop = torso_crop(frame, box)
+             stripe = referee_score(crop) if kind == "player" else 0.0
+             if stripe >= cfg["referee_threshold"]:
+@@ -172,7 +195,13 @@
+                     referee_score=stripe,
+                 )
+             )
+-    table = write_table(ctx.path("detections.parquet"), rows, DETECTION_COLUMNS)
++    association = write_table(ctx.path("association_detections.parquet"), rows, DETECTION_COLUMNS)
++    # Primary detection evaluation keeps its declared threshold. ByteTrack receives
++    # the already-inferred weaker player observations for its second association pass.
++    table = write_table(
++        ctx.path("detections.parquet"),
++        association[(association.kind == "ball") | (association.confidence >= cfg["confidence"])],
++    )
+     if table.empty or not (table.kind == "player").any():
+         raise ValueError(
+             "No on-court players detected; inspect registration, view thresholds, and model classes"
+--- /dev/null
++++ b/src/playbookvision/models.py
+@@ -0,0 +1,64 @@
++"""Verified public model downloads, shared caches, and platform certificate stores."""
++
++from __future__ import annotations
++
++import hashlib
++import os
++import ssl
++import tempfile
++import urllib.request
++from pathlib import Path
++
++PLAYER_SHA256 = "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1"
++PLAYER_URL = "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt"
++
++
++def cache_root(ctx):
++    path = Path(os.environ.get("PBV_MODEL_DIR", ctx.out.parent / ".pbv-models"))
++    path.mkdir(parents=True, exist_ok=True)
++    return path
++
++
++def _sha(path):
++    digest = hashlib.sha256()
++    with path.open("rb") as f:
++        for chunk in iter(lambda: f.read(1 << 20), b""):
++            digest.update(chunk)
++    return digest.hexdigest()
++
++
++def download_verified(url, path, sha256):
++    path = Path(path)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    if path.is_file() and _sha(path) == sha256:
++        return path
++    configured = os.environ.get("SSL_CERT_FILE")
++    system = Path(configured) if configured else Path("/etc/ssl/cert.pem")
++    context = ssl.create_default_context(cafile=str(system) if system.is_file() else None)
++    descriptor, name = tempfile.mkstemp(prefix=".pbv-model-", suffix=".download", dir=path.parent)
++    temporary = Path(name)
++    try:
++        request = urllib.request.Request(url, headers={"User-Agent": "PlaybookVision/0.2 research"})
++        digest = hashlib.sha256()
++        with (
++            os.fdopen(descriptor, "wb") as target,
++            urllib.request.urlopen(request, timeout=30, context=context) as source,
++        ):
++            for chunk in iter(lambda: source.read(1 << 20), b""):
++                digest.update(chunk)
++                target.write(chunk)
++            target.flush()
++            os.fsync(target.fileno())
++        if digest.hexdigest() != sha256:
++            raise RuntimeError(f"Published model checksum mismatch: {path.name}")
++        os.replace(temporary, path)
++    finally:
++        temporary.unlink(missing_ok=True)
++    return path
++
++
++def player_model_path(ctx, model):
++    # Pin the default model; explicit custom paths remain under the caller's control.
++    if str(model) == "yolo11n.pt":
++        return str(download_verified(PLAYER_URL, cache_root(ctx) / "yolo11n.pt", PLAYER_SHA256))
++    return model
+--- a/src/playbookvision/pipeline.py
++++ b/src/playbookvision/pipeline.py
+@@ -27,8 +27,8 @@
+ )
+ OUTPUTS = {
+     "shots": ["frames.parquet", "shots.json"],
+-    "court": ["homographies.parquet"],
+-    "detect": ["detections.parquet"],
++    "court": ["homographies.parquet", "court_status.json", "court_anchors.json"],
++    "detect": ["detections.parquet", "association_detections.parquet"],
+     "track": ["tracks.parquet"],
+     "teams": ["teams.parquet", "teams.json"],
+     "project": ["tracking.parquet"],
+@@ -105,7 +105,10 @@
+         info = video_info(video)
+         ctx = Context(video=video, out=out, config=cfg, **info)
+         source = {"path": str(video), "sha256": file_hash(video)}
+-        code = {p.name: file_hash(p) for p in Path(__file__).parent.glob("*.py")}
++        code = {
++            str(p.relative_to(Path(__file__).parent)): file_hash(p)
++            for p in Path(__file__).parent.rglob("*.py")
++        }
+         assets = {}
+         for section, key in [
+             ("court", "calibration"),
+@@ -162,7 +165,8 @@
+             else:
+                 log.info("%s: running", stage)
+                 manifest_path.unlink(missing_ok=True)
+-                import_module(f"playbookvision.{stage}").run(ctx)
++                module = import_module(f"playbookvision.{stage}")
++                (module.run_safe if stage == "teams" else module.run)(ctx)
+                 outputs = {name: file_hash(ctx.path(name)) for name in stage_outputs(ctx, stage)}
+                 manifest = dict(
+                     signature=signature,
+--- a/src/playbookvision/plays.py
++++ b/src/playbookvision/plays.py
+@@ -311,6 +311,18 @@
+             noise_possessions=[str(ids[i]) for i in np.flatnonzero(labels == -1)],
+             method=cfg["method"],
+             distance="sum of five role-wise Euclidean DTW distances",
+-            notes="Action tags and play names are unvalidated geometric heuristics.",
++            possession_count=len(ids),
++            evidence_status=(
++                f"insufficient data ({len(ids)} possessions)"
++                if len(ids) < 20
++                else "exploratory clusters; tactical validity unverified"
++            ),
++            insufficient_data=len(ids) < 20,
++            notes=(
++                "Action tags and play names are unvalidated geometric heuristics. "
++                "The 20-possession reporting floor is a conservative display policy, "
++                "not statistical proof of a real playbook. Clustering is a smoke test "
++                "below that floor. Anonymous teams belong to this source video only."
++            ),
+         ),
+     )
+--- a/src/playbookvision/render.py
++++ b/src/playbookvision/render.py
+@@ -345,7 +345,7 @@
+                 x = half + margin + i * panel_width // 2
+                 cv2.circle(canvas, (x + 8, height - 48), 7, color, -1, cv2.LINE_AA)
+                 text(canvas, name, (x + 24, height - 42), 0.55)
+-            if rows.empty:
++            if rows.empty or not rows.valid_position.any():
+                 text(
+                     canvas,
+                     "Court registration / main view unavailable",
+@@ -358,12 +358,13 @@
+             while output_frame < target_count:
+                 writer.write(canvas)
+                 output_frame += 1
+-        clusters = playbook["clusters"][: cfg["montage_top"]]
++        insufficient = playbook.get("insufficient_data", False)
++        clusters = [] if insufficient else playbook["clusters"][: cfg["montage_top"]]
+         card = title_card(
+             width,
+             height,
+             "Playbook",
+-            f"{len(clusters)} recurring sets | prototypes and heuristic action tags",
++            playbook.get("evidence_status", "Exploratory prototypes; tactical validity unverified"),
+         )
+         for _ in range(title_count):
+             writer.write(card)
+@@ -392,7 +393,10 @@
+                 width,
+                 height,
+                 "More possessions needed",
+-                "No repeated set met the configured cluster size and coverage thresholds",
++                playbook.get(
++                    "evidence_status",
++                    "No repeated set met the configured cluster size and coverage thresholds",
++                ),
+             )
+             for _ in range(title_count * 2):
+                 writer.write(card)
+--- a/src/playbookvision/roles.py
++++ b/src/playbookvision/roles.py
+@@ -19,7 +19,7 @@
+     if positions.ndim != 3 or positions.shape[1:] != (5, 2) or not np.isfinite(positions).all():
+         raise ValueError("Role learning expects finite (N, 5, 2) positions")
+     if not len(positions):
+-        return np.empty((5, 2)), np.empty((0, 5), dtype=int)
++        return np.full((5, 2), np.nan), np.empty((0, 5), dtype=int)
+     centers = (
+         KMeans(n_clusters=5, n_init=10, random_state=0)
+         .fit(positions.reshape(-1, 2))
+@@ -120,7 +120,7 @@
+         )
+         ordered_ids = np.take_along_axis(np.asarray(track_ids), assignment, axis=1)
+     else:
+-        aligned, centers, ordered_ids = raw, np.empty((5, 2)), np.empty((0, 5), dtype=int)
++        aligned, centers, ordered_ids = raw, np.full((5, 2), np.nan), np.empty((0, 5), dtype=int)
+     save_npz(
+         ctx.path("roles.npz"),
+         trajectories=aligned,
+--- a/src/playbookvision/shots.py
++++ b/src/playbookvision/shots.py
+@@ -88,5 +88,5 @@
+     )
+     if not table.main_view.any():
+         raise ValueError(
+-            "No main-court frames detected. Inspect frames.parquet and tune shots thresholds."
++            "No main-court view found. Use a broadcast segment showing the court and players; view diagnostics were saved to frames.parquet."
+         )
+--- a/src/playbookvision/teams.py
++++ b/src/playbookvision/teams.py
+@@ -42,6 +42,29 @@
+     return result
+ 
+ 
++class TeamAssignmentUnavailable(ValueError):
++    """Insufficient appearance evidence to separate two teams."""
++
++
++def _unknown(ctx, table, reason):
++    table = table.copy()
++    table["team"] = np.where(table.kind == "ball", "ball", "unknown")
++    table["team_confidence"] = 0.0
++    write_table(ctx.path("teams.parquet"), table)
++    write_json(
++        ctx.path("teams.json"),
++        {
++            "names": ctx.config["teams"]["names"],
++            "colors": ctx.config["teams"]["colors"],
++            "assignment": {},
++            "lab_centers": [],
++            "track_vote_purity": {},
++            "identity_source": "unavailable",
++            "warning": reason,
++        },
++    )
++
++
+ def run(ctx: Context) -> None:
+     import cv2
+ 
+@@ -58,18 +81,12 @@
+     eligible = counts[counts >= cfg["min_track_samples"]].index
+     keep = players.track_id.isin(eligible).to_numpy()
+     if len(eligible) < 2 or len(features[keep]) < 2:
+-        raise ValueError(
+-            "Team assignment requires at least two tracks with sufficient observed torso samples"
+-        )
++        raise TeamAssignmentUnavailable("Too few observed tracks to separate two teams reliably")
+     if np.max(np.ptp(features[keep], axis=0)) < 1e-6:
+-        raise ValueError(
+-            "Jersey appearances are indistinguishable; use better crops or teams.method=clip"
+-        )
++        raise TeamAssignmentUnavailable("Jersey appearances are indistinguishable")
+     fit = KMeans(n_clusters=2, n_init=10, random_state=0).fit(features[keep])
+     if len(set(fit.labels_)) != 2:
+-        raise ValueError(
+-            "Jersey appearances are indistinguishable; provide better crops or use teams.method=clip"
+-        )
++        raise TeamAssignmentUnavailable("Jersey appearances are indistinguishable")
+     players["cluster"] = fit.predict(features)
+     color_centers = np.array(
+         [
+@@ -111,3 +128,11 @@
+             else "anonymous clusters, ordered dark to light",
+         ),
+     )
++
++
++def run_safe(ctx: Context) -> None:
++    """Keep partial CLI results when a known lack of team evidence prevents fitting."""
++    try:
++        run(ctx)
++    except TeamAssignmentUnavailable as exc:
++        _unknown(ctx, pd.read_parquet(ctx.path("tracks.parquet")), str(exc))
+--- a/src/playbookvision/track.py
++++ b/src/playbookvision/track.py
+@@ -48,10 +48,12 @@
+     if not hasattr(sv, "ByteTrack"):
+         raise RuntimeError("PlaybookVision requires supervision==0.26.1 (sv.ByteTrack)")
+     cfg = ctx.config["track"]
+-    detections = pd.read_parquet(ctx.path("detections.parquet"))
++    association_path = ctx.path("association_detections.parquet")
++    detections = pd.read_parquet(
++        association_path if association_path.exists() else ctx.path("detections.parquet")
++    )
+     frames = pd.read_parquet(ctx.path("frames.parquet"))
+-    homographies = pd.read_parquet(ctx.path("homographies.parquet"))
+-    valid = set(homographies.loc[homographies.valid, "frame"])
++    valid = set(frames.loc[frames.main_view, "frame"])
+     grouped = {int(f): g for f, g in detections.groupby("frame")}
+     rows, next_id, shot = [], 1, None
+     trackers, mapping, memory = {}, {}, {}
+@@ -74,9 +76,9 @@
+         group = grouped.get(meta.frame, detections.iloc[:0])
+         for kind in ("player", "ball"):
+             subset = group[group.kind == kind].sort_values("confidence", ascending=False)
+-            subset = subset.head(cfg["max_players"] if kind == "player" else 1).reset_index(
+-                drop=True
+-            )
++            # Let ByteTrack associate every candidate before applying the display
++            # occupancy cap. Pre-capping discards evidence and can fragment real IDs.
++            subset = (subset if kind == "player" else subset.head(1)).reset_index(drop=True)
+             association_boxes = (
+                 subset[["x1", "y1", "x2", "y2"]].to_numpy(dtype=np.float32).reshape(-1, 4)
+             )
+@@ -111,6 +113,10 @@
+                 cost = np.full((len(unknown), len(candidates)), 1e6)
+                 for a, (_, row) in enumerate(unknown):
+                     for b, (_, prev) in enumerate(candidates):
++                        if not np.isfinite(
++                            [row["court_x"], row["court_y"], prev["court_x"], prev["court_y"]]
++                        ).all():
++                            continue
+                         distance = np.linalg.norm(
+                             [row["court_x"] - prev["court_x"], row["court_y"] - prev["court_y"]]
+                         )
+--- /dev/null
++++ b/src/playbookvision/vendor/__init__.py
+@@ -0,0 +1 @@
++"""Vendored upstream components; each component retains its original license."""
+--- /dev/null
++++ b/src/playbookvision/vendor/kalicalib/LICENSE.txt
+@@ -0,0 +1,549 @@
++
++  CONTRAT DE LICENCE DE LOGICIEL LIBRE CeCILL
++
++Version 2.1 du 2013-06-21
++
++
++    Avertissement
++
++Ce contrat est une licence de logiciel libre issue d'une concertation
++entre ses auteurs afin que le respect de deux grands principes préside à
++sa rédaction:
++
++  * d'une part, le respect des principes de diffusion des logiciels
++    libres: accès au code source, droits étendus conférés aux utilisateurs,
++  * d'autre part, la désignation d'un droit applicable, le droit
++    français, auquel elle est conforme, tant au regard du droit de la
++    responsabilité civile que du droit de la propriété intellectuelle et
++    de la protection qu'il offre aux auteurs et titulaires des droits
++    patrimoniaux sur un logiciel.
++
++Les auteurs de la licence CeCILL (Ce[a] C[nrs] I[nria] L[ogiciel] L[ibre])
++sont:
++
++Commissariat à l'énergie atomique et aux énergies alternatives - CEA,
++établissement public de recherche à caractère scientifique, technique et
++industriel, dont le siège est situé 25 rue Leblanc, immeuble Le Ponant
++D, 75015 Paris.
++
++Centre National de la Recherche Scientifique - CNRS, établissement
++public à caractère scientifique et technologique, dont le siège est
++situé 3 rue Michel-Ange, 75794 Paris cedex 16.
++
++Institut National de Recherche en Informatique et en Automatique -
++Inria, établissement public à caractère scientifique et technologique,
++dont le siège est situé Domaine de Voluceau, Rocquencourt, BP 105, 78153
++Le Chesnay cedex.
++
++
++    Préambule
++
++Ce contrat est une licence de logiciel libre dont l'objectif est de
++conférer aux utilisateurs la liberté de modification et de
++redistribution du logiciel régi par cette licence dans le cadre d'un
++modèle de diffusion en logiciel libre.
++
++L'exercice de ces libertés est assorti de certains devoirs à la charge
++des utilisateurs afin de préserver ce statut au cours des
++redistributions ultérieures.
++
++L'accessibilité au code source et les droits de copie, de modification
++et de redistribution qui en découlent ont pour contrepartie de n'offrir
++aux utilisateurs qu'une garantie limitée et de ne faire peser sur
++l'auteur du logiciel, le titulaire des droits patrimoniaux et les
++concédants successifs qu'une responsabilité restreinte.
++
++A cet égard l'attention de l'utilisateur est attirée sur les risques
++associés au chargement, à l'utilisation, à la modification et/ou au
++développement et à la reproduction du logiciel par l'utilisateur étant
++donné sa spécificité de logiciel libre, qui peut le rendre complexe à
++manipuler et qui le réserve donc à des développeurs ou des
++professionnels avertis possédant des connaissances informatiques
++approfondies. Les utilisateurs sont donc invités à charger et tester
++l'adéquation du logiciel à leurs besoins dans des conditions permettant
++d'assurer la sécurité de leurs systèmes et/ou de leurs données et, plus
++généralement, à l'utiliser et l'exploiter dans les mêmes conditions de
++sécurité. Ce contrat peut être reproduit et diffusé librement, sous
++réserve de le conserver en l'état, sans ajout ni suppression de clauses.
++
++Ce contrat est susceptible de s'appliquer à tout logiciel dont le
++titulaire des droits patrimoniaux décide de soumettre l'exploitation aux
++dispositions qu'il contient.
++
++Une liste de questions fréquemment posées se trouve sur le site web
++officiel de la famille des licences CeCILL 
++(http://www.cecill.info/index.fr.html) pour toute clarification qui
++serait nécessaire.
++
++
++    Article 1 - DEFINITIONS
++
++Dans ce contrat, les termes suivants, lorsqu'ils seront écrits avec une
++lettre capitale, auront la signification suivante:
++
++Contrat: désigne le présent contrat de licence, ses éventuelles versions
++postérieures et annexes.
++
++Logiciel: désigne le logiciel sous sa forme de Code Objet et/ou de Code
++Source et le cas échéant sa documentation, dans leur état au moment de
++l'acceptation du Contrat par le Licencié.
++
++Logiciel Initial: désigne le Logiciel sous sa forme de Code Source et
++éventuellement de Code Objet et le cas échéant sa documentation, dans
++leur état au moment de leur première diffusion sous les termes du Contrat.
++
++Logiciel Modifié: désigne le Logiciel modifié par au moins une
++Contribution.
++
++Code Source: désigne l'ensemble des instructions et des lignes de
++programme du Logiciel et auquel l'accès est nécessaire en vue de
++modifier le Logiciel.
++
++Code Objet: désigne les fichiers binaires issus de la compilation du
++Code Source.
++
++Titulaire: désigne le ou les détenteurs des droits patrimoniaux d'auteur
++sur le Logiciel Initial.
++
++Licencié: désigne le ou les utilisateurs du Logiciel ayant accepté le
++Contrat.
++
++Contributeur: désigne le Licencié auteur d'au moins une Contribution.
++
++Concédant: désigne le Titulaire ou toute personne physique ou morale
++distribuant le Logiciel sous le Contrat.
++
++Contribution: désigne l'ensemble des modifications, corrections,
++traductions, adaptations et/ou nouvelles fonctionnalités intégrées dans
++le Logiciel par tout Contributeur, ainsi que tout Module Interne.
++
++Module: désigne un ensemble de fichiers sources y compris leur
++documentation qui permet de réaliser des fonctionnalités ou services
++supplémentaires à ceux fournis par le Logiciel.
++
++Module Externe: désigne tout Module, non dérivé du Logiciel, tel que ce
++Module et le Logiciel s'exécutent dans des espaces d'adressage
++différents, l'un appelant l'autre au moment de leur exécution.
++
++Module Interne: désigne tout Module lié au Logiciel de telle sorte
++qu'ils s'exécutent dans le même espace d'adressage.
++
++GNU GPL: désigne la GNU General Public License dans sa version 2 ou
++toute version ultérieure, telle que publiée par Free Software Foundation
++Inc.
++
++GNU Affero GPL: désigne la GNU Affero General Public License dans sa
++version 3 ou toute version ultérieure, telle que publiée par Free
++Software Foundation Inc.
++
++EUPL: désigne la Licence Publique de l'Union européenne dans sa version
++1.1 ou toute version ultérieure, telle que publiée par la Commission
++Européenne.
++
++Parties: désigne collectivement le Licencié et le Concédant.
++
++Ces termes s'entendent au singulier comme au pluriel.
++
++
++    Article 2 - OBJET
++
++Le Contrat a pour objet la concession par le Concédant au Licencié d'une
++licence non exclusive, cessible et mondiale du Logiciel telle que
++définie ci-après à l'article 5 <#etendue> pour toute la durée de
++protection des droits portant sur ce Logiciel.
++
++
++    Article 3 - ACCEPTATION
++
++3.1 L'acceptation par le Licencié des termes du Contrat est réputée
++acquise du fait du premier des faits suivants:
++
++  * (i) le chargement du Logiciel par tout moyen notamment par
++    téléchargement à partir d'un serveur distant ou par chargement à
++    partir d'un support physique;
++  * (ii) le premier exercice par le Licencié de l'un quelconque des
++    droits concédés par le Contrat.
++
++3.2 Un exemplaire du Contrat, contenant notamment un avertissement
++relatif aux spécificités du Logiciel, à la restriction de garantie et à
++la limitation à un usage par des utilisateurs expérimentés a été mis à
++disposition du Licencié préalablement à son acceptation telle que
++définie à l'article 3.1 <#acceptation-acquise> ci dessus et le Licencié
++reconnaît en avoir pris connaissance.
++
++
++    Article 4 - ENTREE EN VIGUEUR ET DUREE
++
++
++      4.1 ENTREE EN VIGUEUR
++
++Le Contrat entre en vigueur à la date de son acceptation par le Licencié
++telle que définie en 3.1 <#acceptation-acquise>.
++
++
++      4.2 DUREE
++
++Le Contrat produira ses effets pendant toute la durée légale de
++protection des droits patrimoniaux portant sur le Logiciel.
++
++
++    Article 5 - ETENDUE DES DROITS CONCEDES
++
++Le Concédant concède au Licencié, qui accepte, les droits suivants sur
++le Logiciel pour toutes destinations et pour la durée du Contrat dans
++les conditions ci-après détaillées.
++
++Par ailleurs, si le Concédant détient ou venait à détenir un ou
++plusieurs brevets d'invention protégeant tout ou partie des
++fonctionnalités du Logiciel ou de ses composants, il s'engage à ne pas
++opposer les éventuels droits conférés par ces brevets aux Licenciés
++successifs qui utiliseraient, exploiteraient ou modifieraient le
++Logiciel. En cas de cession de ces brevets, le Concédant s'engage à
++faire reprendre les obligations du présent alinéa aux cessionnaires.
++
++
++      5.1 DROIT D'UTILISATION
++
++Le Licencié est autorisé à utiliser le Logiciel, sans restriction quant
++aux domaines d'application, étant ci-après précisé que cela comporte:
++
++ 1.
++
++    la reproduction permanente ou provisoire du Logiciel en tout ou
++    partie par tout moyen et sous toute forme.
++
++ 2.
++
++    le chargement, l'affichage, l'exécution, ou le stockage du Logiciel
++    sur tout support.
++
++ 3.
++
++    la possibilité d'en observer, d'en étudier, ou d'en tester le
++    fonctionnement afin de déterminer les idées et principes qui sont à
++    la base de n'importe quel élément de ce Logiciel; et ceci, lorsque
++    le Licencié effectue toute opération de chargement, d'affichage,
++    d'exécution, de transmission ou de stockage du Logiciel qu'il est en
++    droit d'effectuer en vertu du Contrat.
++
++
++      5.2 DROIT D'APPORTER DES CONTRIBUTIONS
++
++Le droit d'apporter des Contributions comporte le droit de traduire,
++d'adapter, d'arranger ou d'apporter toute autre modification au Logiciel
++et le droit de reproduire le logiciel en résultant.
++
++Le Licencié est autorisé à apporter toute Contribution au Logiciel sous
++réserve de mentionner, de façon explicite, son nom en tant qu'auteur de
++cette Contribution et la date de création de celle-ci.
++
++
++      5.3 DROIT DE DISTRIBUTION
++
++Le droit de distribution comporte notamment le droit de diffuser, de
++transmettre et de communiquer le Logiciel au public sur tout support et
++par tout moyen ainsi que le droit de mettre sur le marché à titre
++onéreux ou gratuit, un ou des exemplaires du Logiciel par tout procédé.
++
++Le Licencié est autorisé à distribuer des copies du Logiciel, modifié ou
++non, à des tiers dans les conditions ci-après détaillées.
++
++
++        5.3.1 DISTRIBUTION DU LOGICIEL SANS MODIFICATION
++
++Le Licencié est autorisé à distribuer des copies conformes du Logiciel,
++sous forme de Code Source ou de Code Objet, à condition que cette
++distribution respecte les dispositions du Contrat dans leur totalité et
++soit accompagnée:
++
++ 1.
++
++    d'un exemplaire du Contrat,
++
++ 2.
++
++    d'un avertissement relatif à la restriction de garantie et de
++    responsabilité du Concédant telle que prévue aux articles 8
++    <#responsabilite> et 9 <#garantie>,
++
++et que, dans le cas où seul le Code Objet du Logiciel est redistribué,
++le Licencié permette un accès effectif au Code Source complet du
++Logiciel pour une durée d'au moins 3 ans à compter de la distribution du
++logiciel, étant entendu que le coût additionnel d'acquisition du Code
++Source ne devra pas excéder le simple coût de transfert des données.
++
++
++        5.3.2 DISTRIBUTION DU LOGICIEL MODIFIE
++
++Lorsque le Licencié apporte une Contribution au Logiciel, les conditions
++de distribution du Logiciel Modifié en résultant sont alors soumises à
++l'intégralité des dispositions du Contrat.
++
++Le Licencié est autorisé à distribuer le Logiciel Modifié, sous forme de
++code source ou de code objet, à condition que cette distribution
++respecte les dispositions du Contrat dans leur totalité et soit
++accompagnée:
++
++ 1.
++
++    d'un exemplaire du Contrat,
++
++ 2.
++
++    d'un avertissement relatif à la restriction de garantie et de
++    responsabilité du Concédant telle que prévue aux articles 8
++    <#responsabilite> et 9 <#garantie>,
++
++et, dans le cas où seul le code objet du Logiciel Modifié est redistribué,
++
++ 3.
++
++    d'une note précisant les conditions d'accès effectif au code source
++    complet du Logiciel Modifié, pendant une période d'au moins 3 ans à
++    compter de la distribution du Logiciel Modifié, étant entendu que le
++    coût additionnel d'acquisition du code source ne devra pas excéder
++    le simple coût de transfert des données.
++
++
++        5.3.3 DISTRIBUTION DES MODULES EXTERNES
++
++Lorsque le Licencié a développé un Module Externe les conditions du
++Contrat ne s'appliquent pas à ce Module Externe, qui peut être distribué
++sous un contrat de licence différent.
++
++
++        5.3.4 COMPATIBILITE AVEC D'AUTRES LICENCES
++
++Le Licencié peut inclure un code soumis aux dispositions d'une des
++versions de la licence GNU GPL, GNU Affero GPL et/ou EUPL dans le
++Logiciel modifié ou non et distribuer l'ensemble sous les conditions de
++la même version de la licence GNU GPL, GNU Affero GPL et/ou EUPL.
++
++Le Licencié peut inclure le Logiciel modifié ou non dans un code soumis
++aux dispositions d'une des versions de la licence GNU GPL, GNU Affero
++GPL et/ou EUPL et distribuer l'ensemble sous les conditions de la même
++version de la licence GNU GPL, GNU Affero GPL et/ou EUPL.
++
++
++    Article 6 - PROPRIETE INTELLECTUELLE
++
++
++      6.1 SUR LE LOGICIEL INITIAL
++
++Le Titulaire est détenteur des droits patrimoniaux sur le Logiciel
++Initial. Toute utilisation du Logiciel Initial est soumise au respect
++des conditions dans lesquelles le Titulaire a choisi de diffuser son
++oeuvre et nul autre n'a la faculté de modifier les conditions de
++diffusion de ce Logiciel Initial.
++
++Le Titulaire s'engage à ce que le Logiciel Initial reste au moins régi
++par le Contrat et ce, pour la durée visée à l'article 4.2 <#duree>.
++
++
++      6.2 SUR LES CONTRIBUTIONS
++
++Le Licencié qui a développé une Contribution est titulaire sur celle-ci
++des droits de propriété intellectuelle dans les conditions définies par
++la législation applicable.
++
++
++      6.3 SUR LES MODULES EXTERNES
++
++Le Licencié qui a développé un Module Externe est titulaire sur celui-ci
++des droits de propriété intellectuelle dans les conditions définies par
++la législation applicable et reste libre du choix du contrat régissant
++sa diffusion.
++
++
++      6.4 DISPOSITIONS COMMUNES
++
++Le Licencié s'engage expressément:
++
++ 1.
++
++    à ne pas supprimer ou modifier de quelque manière que ce soit les
++    mentions de propriété intellectuelle apposées sur le Logiciel;
++
++ 2.
++
++    à reproduire à l'identique lesdites mentions de propriété
++    intellectuelle sur les copies du Logiciel modifié ou non.
++
++Le Licencié s'engage à ne pas porter atteinte, directement ou
++indirectement, aux droits de propriété intellectuelle du Titulaire et/ou
++des Contributeurs sur le Logiciel et à prendre, le cas échéant, à
++l'égard de son personnel toutes les mesures nécessaires pour assurer le
++respect des dits droits de propriété intellectuelle du Titulaire et/ou
++des Contributeurs.
++
++
++    Article 7 - SERVICES ASSOCIES
++
++7.1 Le Contrat n'oblige en aucun cas le Concédant à la réalisation de
++prestations d'assistance technique ou de maintenance du Logiciel.
++
++Cependant le Concédant reste libre de proposer ce type de services. Les
++termes et conditions d'une telle assistance technique et/ou d'une telle
++maintenance seront alors déterminés dans un acte séparé. Ces actes de
++maintenance et/ou assistance technique n'engageront que la seule
++responsabilité du Concédant qui les propose.
++
++7.2 De même, tout Concédant est libre de proposer, sous sa seule
++responsabilité, à ses licenciés une garantie, qui n'engagera que lui,
++lors de la redistribution du Logiciel et/ou du Logiciel Modifié et ce,
++dans les conditions qu'il souhaite. Cette garantie et les modalités
++financières de son application feront l'objet d'un acte séparé entre le
++Concédant et le Licencié.
++
++
++    Article 8 - RESPONSABILITE
++
++8.1 Sous réserve des dispositions de l'article 8.2
++<#limite-responsabilite>, le Licencié a la faculté, sous réserve de
++prouver la faute du Concédant concerné, de solliciter la réparation du
++préjudice direct qu'il subirait du fait du Logiciel et dont il apportera
++la preuve.
++
++8.2 La responsabilité du Concédant est limitée aux engagements pris en
++application du Contrat et ne saurait être engagée en raison notamment:
++(i) des dommages dus à l'inexécution, totale ou partielle, de ses
++obligations par le Licencié, (ii) des dommages directs ou indirects
++découlant de l'utilisation ou des performances du Logiciel subis par le
++Licencié et (iii) plus généralement d'un quelconque dommage indirect. En
++particulier, les Parties conviennent expressément que tout préjudice
++financier ou commercial (par exemple perte de données, perte de
++bénéfices, perte d'exploitation, perte de clientèle ou de commandes,
++manque à gagner, trouble commercial quelconque) ou toute action dirigée
++contre le Licencié par un tiers, constitue un dommage indirect et
++n'ouvre pas droit à réparation par le Concédant.
++
++
++    Article 9 - GARANTIE
++
++9.1 Le Licencié reconnaît que l'état actuel des connaissances
++scientifiques et techniques au moment de la mise en circulation du
++Logiciel ne permet pas d'en tester et d'en vérifier toutes les
++utilisations ni de détecter l'existence d'éventuels défauts. L'attention
++du Licencié a été attirée sur ce point sur les risques associés au
++chargement, à l'utilisation, la modification et/ou au développement et à
++la reproduction du Logiciel qui sont réservés à des utilisateurs avertis.
++
++Il relève de la responsabilité du Licencié de contrôler, par tous
++moyens, l'adéquation du produit à ses besoins, son bon fonctionnement et
++de s'assurer qu'il ne causera pas de dommages aux personnes et aux biens.
++
++9.2 Le Concédant déclare de bonne foi être en droit de concéder
++l'ensemble des droits attachés au Logiciel (comprenant notamment les
++droits visés à l'article 5 <#etendue>).
++
++9.3 Le Licencié reconnaît que le Logiciel est fourni "en l'état" par le
++Concédant sans autre garantie, expresse ou tacite, que celle prévue à
++l'article 9.2 <#bonne-foi> et notamment sans aucune garantie sur sa
++valeur commerciale, son caractère sécurisé, innovant ou pertinent.
++
++En particulier, le Concédant ne garantit pas que le Logiciel est exempt
++d'erreur, qu'il fonctionnera sans interruption, qu'il sera compatible
++avec l'équipement du Licencié et sa configuration logicielle ni qu'il
++remplira les besoins du Licencié.
++
++9.4 Le Concédant ne garantit pas, de manière expresse ou tacite, que le
++Logiciel ne porte pas atteinte à un quelconque droit de propriété
++intellectuelle d'un tiers portant sur un brevet, un logiciel ou sur tout
++autre droit de propriété. Ainsi, le Concédant exclut toute garantie au
++profit du Licencié contre les actions en contrefaçon qui pourraient être
++diligentées au titre de l'utilisation, de la modification, et de la
++redistribution du Logiciel. Néanmoins, si de telles actions sont
++exercées contre le Licencié, le Concédant lui apportera son expertise
++technique et juridique pour sa défense. Cette expertise technique et
++juridique est déterminée au cas par cas entre le Concédant concerné et
++le Licencié dans le cadre d'un protocole d'accord. Le Concédant dégage
++toute responsabilité quant à l'utilisation de la dénomination du
++Logiciel par le Licencié. Aucune garantie n'est apportée quant à
++l'existence de droits antérieurs sur le nom du Logiciel et sur
++l'existence d'une marque.
++
++
++    Article 10 - RESILIATION
++
++10.1 En cas de manquement par le Licencié aux obligations mises à sa
++charge par le Contrat, le Concédant pourra résilier de plein droit le
++Contrat trente (30) jours après notification adressée au Licencié et
++restée sans effet.
++
++10.2 Le Licencié dont le Contrat est résilié n'est plus autorisé à
++utiliser, modifier ou distribuer le Logiciel. Cependant, toutes les
++licences qu'il aura concédées antérieurement à la résiliation du Contrat
++resteront valides sous réserve qu'elles aient été effectuées en
++conformité avec le Contrat.
++
++
++    Article 11 - DISPOSITIONS DIVERSES
++
++
++      11.1 CAUSE EXTERIEURE
++
++Aucune des Parties ne sera responsable d'un retard ou d'une défaillance
++d'exécution du Contrat qui serait dû à un cas de force majeure, un cas
++fortuit ou une cause extérieure, telle que, notamment, le mauvais
++fonctionnement ou les interruptions du réseau électrique ou de
++télécommunication, la paralysie du réseau liée à une attaque
++informatique, l'intervention des autorités gouvernementales, les
++catastrophes naturelles, les dégâts des eaux, les tremblements de terre,
++le feu, les explosions, les grèves et les conflits sociaux, l'état de
++guerre...
++
++11.2 Le fait, par l'une ou l'autre des Parties, d'omettre en une ou
++plusieurs occasions de se prévaloir d'une ou plusieurs dispositions du
++Contrat, ne pourra en aucun cas impliquer renonciation par la Partie
++intéressée à s'en prévaloir ultérieurement.
++
++11.3 Le Contrat annule et remplace toute convention antérieure, écrite
++ou orale, entre les Parties sur le même objet et constitue l'accord
++entier entre les Parties sur cet objet. Aucune addition ou modification
++aux termes du Contrat n'aura d'effet à l'égard des Parties à moins
++d'être faite par écrit et signée par leurs représentants dûment habilités.
++
++11.4 Dans l'hypothèse où une ou plusieurs des dispositions du Contrat
++s'avèrerait contraire à une loi ou à un texte applicable, existants ou
++futurs, cette loi ou ce texte prévaudrait, et les Parties feraient les
++amendements nécessaires pour se conformer à cette loi ou à ce texte.
++Toutes les autres dispositions resteront en vigueur. De même, la
++nullité, pour quelque raison que ce soit, d'une des dispositions du
++Contrat ne saurait entraîner la nullité de l'ensemble du Contrat.
++
++
++      11.5 LANGUE
++
++Le Contrat est rédigé en langue française et en langue anglaise, ces
++deux versions faisant également foi.
++
++
++    Article 12 - NOUVELLES VERSIONS DU CONTRAT
++
++12.1 Toute personne est autorisée à copier et distribuer des copies de
++ce Contrat.
++
++12.2 Afin d'en préserver la cohérence, le texte du Contrat est protégé
++et ne peut être modifié que par les auteurs de la licence, lesquels se
++réservent le droit de publier périodiquement des mises à jour ou de
++nouvelles versions du Contrat, qui posséderont chacune un numéro
++distinct. Ces versions ultérieures seront susceptibles de prendre en
++compte de nouvelles problématiques rencontrées par les logiciels libres.
++
++12.3 Tout Logiciel diffusé sous une version donnée du Contrat ne pourra
++faire l'objet d'une diffusion ultérieure que sous la même version du
++Contrat ou une version postérieure, sous réserve des dispositions de
++l'article 5.3.4 <#compatibilite>.
++
++
++    Article 13 - LOI APPLICABLE ET COMPETENCE TERRITORIALE
++
++13.1 Le Contrat est régi par la loi française. Les Parties conviennent
++de tenter de régler à l'amiable les différends ou litiges qui
++viendraient à se produire par suite ou à l'occasion du Contrat.
++
++13.2 A défaut d'accord amiable dans un délai de deux (2) mois à compter
++de leur survenance et sauf situation relevant d'une procédure d'urgence,
++les différends ou litiges seront portés par la Partie la plus diligente
++devant les Tribunaux compétents de Paris.
++
+--- /dev/null
++++ b/src/playbookvision/vendor/kalicalib/__init__.py
+@@ -0,0 +1,4 @@
++"""CEA-LIST/KaliCalib, commit 3b3f52b59e8e38e155ba7e9c681281d44748c173.
++
++Original unmodified network architecture, CeCILL-2.1; see LICENSE.txt.
++"""
+--- /dev/null
++++ b/src/playbookvision/vendor/kalicalib/model_resnet.py
+@@ -0,0 +1,371 @@
++from typing import Optional, Callable, Type, Union, List
++
++import torch
++import torch.nn as nn
++from torch.functional import F
++from torch import Tensor
++
++
++class NLBlockND(nn.Module):
++    def __init__(self, in_channels, inter_channels=None, mode='embedded',
++                 dimension=3, bn_layer=True):
++        """Implementation of Non-Local Block with 4 different pairwise functions but doesn't include subsampling trick
++        args:
++            in_channels: original channel size (1024 in the paper)
++            inter_channels: channel size inside the block if not specifed reduced to half (512 in the paper)
++            mode: supports Gaussian, Embedded Gaussian, Dot Product, and Concatenation
++            dimension: can be 1 (temporal), 2 (spatial), 3 (spatiotemporal)
++            bn_layer: whether to add batch norm
++        """
++        super(NLBlockND, self).__init__()
++
++        assert dimension in [1, 2, 3]
++
++        if mode not in ['gaussian', 'embedded', 'dot', 'concatenate']:
++            raise ValueError('`mode` must be one of `gaussian`, `embedded`, `dot` or `concatenate`')
++
++        self.mode = mode
++        self.dimension = dimension
++
++        self.in_channels = in_channels
++        self.inter_channels = inter_channels
++
++        # the channel size is reduced to half inside the block
++        if self.inter_channels is None:
++            self.inter_channels = in_channels // 2
++            if self.inter_channels == 0:
++                self.inter_channels = 1
++
++        # assign appropriate convolutional, max pool, and batch norm layers for different dimensions
++        if dimension == 3:
++            conv_nd = nn.Conv3d
++            max_pool_layer = nn.MaxPool3d(kernel_size=(1, 2, 2))
++            bn = nn.BatchNorm3d
++        elif dimension == 2:
++            conv_nd = nn.Conv2d
++            max_pool_layer = nn.MaxPool2d(kernel_size=(2, 2))
++            bn = nn.BatchNorm2d
++        else:
++            conv_nd = nn.Conv1d
++            max_pool_layer = nn.MaxPool1d(kernel_size=(2))
++            bn = nn.BatchNorm1d
++
++        # function g in the paper which goes through conv. with kernel size 1
++        self.g = conv_nd(in_channels=self.in_channels, out_channels=self.inter_channels, kernel_size=1)
++
++        # add BatchNorm layer after the last conv layer
++        if bn_layer:
++            self.W_z = nn.Sequential(
++                    conv_nd(in_channels=self.inter_channels, out_channels=self.in_channels, kernel_size=1),
++                    bn(self.in_channels)
++                )
++            # from section 4.1 of the paper, initializing params of BN ensures that the initial state of non-local block is identity mapping
++            nn.init.constant_(self.W_z[1].weight, 0)
++            nn.init.constant_(self.W_z[1].bias, 0)
++        else:
++            self.W_z = conv_nd(in_channels=self.inter_channels, out_channels=self.in_channels, kernel_size=1)
++
++            # from section 3.3 of the paper by initializing Wz to 0, this block can be inserted to any existing architecture
++            nn.init.constant_(self.W_z.weight, 0)
++            nn.init.constant_(self.W_z.bias, 0)
++
++        # define theta and phi for all operations except gaussian
++        if self.mode == "embedded" or self.mode == "dot" or self.mode == "concatenate":
++            self.theta = conv_nd(in_channels=self.in_channels, out_channels=self.inter_channels, kernel_size=1)
++            self.phi = conv_nd(in_channels=self.in_channels, out_channels=self.inter_channels, kernel_size=1)
++
++        if self.mode == "concatenate":
++            self.W_f = nn.Sequential(
++                    nn.Conv2d(in_channels=self.inter_channels * 2, out_channels=1, kernel_size=1),
++                    nn.ReLU()
++                )
++
++    def forward(self, x):
++        """
++        args
++            x: (N, C, T, H, W) for dimension=3; (N, C, H, W) for dimension 2; (N, C, T) for dimension 1
++        """
++
++        batch_size = x.size(0)
++
++        # (N, C, THW)
++        # this reshaping and permutation is from the spacetime_nonlocal function in the original Caffe2 implementation
++        g_x = self.g(x).view(batch_size, self.inter_channels, -1)
++        g_x = g_x.permute(0, 2, 1)
++
++        if self.mode == "gaussian":
++            theta_x = x.view(batch_size, self.in_channels, -1)
++            phi_x = x.view(batch_size, self.in_channels, -1)
++            theta_x = theta_x.permute(0, 2, 1)
++            f = torch.matmul(theta_x, phi_x)
++
++        elif self.mode == "embedded" or self.mode == "dot":
++            theta_x = self.theta(x).view(batch_size, self.inter_channels, -1)
++            phi_x = self.phi(x).view(batch_size, self.inter_channels, -1)
++            theta_x = theta_x.permute(0, 2, 1)
++            f = torch.matmul(theta_x, phi_x)
++
++        elif self.mode == "concatenate":
++            theta_x = self.theta(x).view(batch_size, self.inter_channels, -1, 1)
++            phi_x = self.phi(x).view(batch_size, self.inter_channels, 1, -1)
++
++            h = theta_x.size(2)
++            w = phi_x.size(3)
++            theta_x = theta_x.repeat(1, 1, 1, w)
++            phi_x = phi_x.repeat(1, 1, h, 1)
++
++            concat = torch.cat([theta_x, phi_x], dim=1)
++            f = self.W_f(concat)
++            f = f.view(f.size(0), f.size(2), f.size(3))
++
++        if self.mode == "gaussian" or self.mode == "embedded":
++            f_div_C = F.softmax(f, dim=-1)
++        elif self.mode == "dot" or self.mode == "concatenate":
++            N = f.size(-1) # number of position in x
++            f_div_C = f / N
++
++        y = torch.matmul(f_div_C, g_x)
++
++        # contiguous here just allocates contiguous chunk of memory
++        y = y.permute(0, 2, 1).contiguous()
++        y = y.view(batch_size, self.inter_channels, *x.size()[2:])
++
++        W_y = self.W_z(y)
++        # residual connection
++        z = W_y + x
++
++        return z
++
++
++def conv3x3(in_planes: int, out_planes: int, stride: int = 1, groups: int = 1, dilation: int = 1) -> nn.Conv2d:
++    """3x3 convolution with padding"""
++    return nn.Conv2d(
++        in_planes,
++        out_planes,
++        kernel_size=3,
++        stride=stride,
++        padding=dilation,
++        groups=groups,
++        bias=False,
++        dilation=dilation,
++    )
++
++
++def conv1x1(in_planes: int, out_planes: int, stride: int = 1) -> nn.Conv2d:
++    """1x1 convolution"""
++    return nn.Conv2d(in_planes, out_planes, kernel_size=1, stride=stride, bias=False)
++
++
++class BasicBlock(nn.Module):
++    expansion: int = 1
++
++    def __init__(
++        self,
++        inplanes: int,
++        planes: int,
++        stride: int = 1,
++        downsample: Optional[nn.Module] = None,
++        groups: int = 1,
++        base_width: int = 64,
++        dilation: int = 1,
++        norm_layer: Optional[Callable[..., nn.Module]] = None,
++    ) -> None:
++        super().__init__()
++        if norm_layer is None:
++            norm_layer = nn.BatchNorm2d
++        if groups != 1 or base_width != 64:
++            raise ValueError("BasicBlock only supports groups=1 and base_width=64")
++        # Both self.conv1 and self.downsample layers downsample the input when stride != 1
++        self.conv1 = conv3x3(inplanes, planes, stride, dilation=dilation)
++        self.bn1 = norm_layer(planes)
++        self.relu = nn.ReLU(inplace=True)
++        self.conv2 = conv3x3(planes, planes, dilation=dilation)
++        self.bn2 = norm_layer(planes)
++        self.downsample = downsample
++        self.stride = stride
++
++    def forward(self, x: Tensor) -> Tensor:
++        identity = x
++
++        out = self.conv1(x)
++        out = self.bn1(out)
++        out = self.relu(out)
++
++        out = self.conv2(out)
++        out = self.bn2(out)
++
++        if self.downsample is not None:
++            identity = self.downsample(x)
++
++        out += identity
++        out = self.relu(out)
++
++        return out
++
++
++class DecBlock(nn.Module):
++    def __init__(self, in_ch, out_ch):
++        super().__init__()
++        self.conv1 = nn.Conv2d(in_ch, out_ch, 3, padding=1)
++        self.relu  = nn.ReLU()
++        self.conv2 = nn.Conv2d(out_ch, out_ch, 3, padding=1)
++    
++    def forward(self, x):
++        ret = self.conv2(self.relu(self.conv1(x)))
++        return ret
++
++
++
++class ResNet(nn.Module):
++    def __init__(
++        self,
++        block: Type[BasicBlock],
++        layers: List[int],
++        zero_init_residual: bool = False,
++        groups: int = 1,
++        width_per_group: int = 64,
++        dilation: Optional[List[int]] = None,
++        norm_layer: Optional[Callable[..., nn.Module]] = None,
++    ) -> None:
++        super().__init__()
++        #_log_api_usage_once(self)
++        if norm_layer is None:
++            norm_layer = nn.BatchNorm2d
++        self._norm_layer = norm_layer
++
++        self.inplanes = 64
++        self.dilation = 1
++        if dilation is None:
++            # each element in the tuple indicates if we should replace
++            # the 2x2 stride with a dilated convolution instead
++            dilation = [1, 1, 1]
++        if len(dilation) != 3:
++            raise ValueError(
++                "dilation should be None "
++                f"or a 3-element tuple, got {dilation}"
++            )
++        self.groups = groups
++        self.base_width = width_per_group
++        self.conv1 = nn.Conv2d(3, self.inplanes, kernel_size=7, stride=2, padding=3, bias=False)
++        self.bn1 = norm_layer(self.inplanes)
++        self.relu = nn.ReLU(inplace=True)
++        self.maxpool = nn.MaxPool2d(kernel_size=3, stride=2, padding=1)
++        self.layer1 = self._make_layer(block, 64, layers[0])
++        self.layer2 = self._make_layer(block, 128, layers[1], stride=2, dilation=dilation[0])
++        self.layer3 = self._make_layer(block, 256, layers[2], stride=2, dilation=dilation[1], nonLocalBlock = True)
++        self.layer4 = self._make_layer(block, 512, layers[3], stride=2, dilation=dilation[2], nonLocalBlock = True)
++
++        #self.deconv1 = nn.ConvTranspose2d(512, 512, 2, stride=2, padding=0, output_padding=0)
++        #self.dec1 = DecBlock(512 + 256, 256)
++        #self.deconv2 = nn.ConvTranspose2d(256, 256, 2, stride=2, padding=0, output_padding=0)
++        #self.dec2 = DecBlock(256 + 128, 128)
++        #self.deconv3 = nn.ConvTranspose2d(128, 128, 2, stride=2, padding=0, output_padding=0)
++        #self.dec3 = DecBlock(128 + 64, 92)
++
++        self.deconv1 = nn.ConvTranspose2d(512, 512, 2, stride=2, padding=0, output_padding=0)
++        self.deconv2 = nn.ConvTranspose2d(512 + 256, 256, 2, stride=2, padding=0, output_padding=0)
++        self.deconv3 = nn.ConvTranspose2d(256 + 128, 128, 2, stride=2, padding=0, output_padding=0)
++
++        self.deconv4 = nn.Conv2d(128 + 64, 94, kernel_size=1)
++
++
++
++        for m in self.modules():
++            if isinstance(m, nn.Conv2d) or isinstance(m, nn.ConvTranspose2d):
++                nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
++            elif isinstance(m, (nn.BatchNorm2d, nn.GroupNorm)):
++                nn.init.constant_(m.weight, 1)
++                nn.init.constant_(m.bias, 0)
++
++        # Zero-initialize the last BN in each residual branch,
++        # so that the residual branch starts with zeros, and each residual block behaves like an identity.
++        # This improves the model by 0.2~0.3% according to https://arxiv.org/abs/1706.02677
++        if zero_init_residual:
++            for m in self.modules():
++                if isinstance(m, BasicBlock):
++                    nn.init.constant_(m.bn2.weight, 0)  # type: ignore[arg-type]
++
++    def _make_layer(
++        self,
++        block: Type[BasicBlock],
++        planes: int,
++        blocks: int,
++        stride: int = 1,
++        dilation: int = 1,
++        nonLocalBlock = False
++    ) -> nn.Sequential:
++        norm_layer = self._norm_layer
++        downsample = None
++        if stride != 1 or self.inplanes != planes * block.expansion:
++            downsample = nn.Sequential(
++                conv1x1(self.inplanes, planes * block.expansion, stride),
++                norm_layer(planes * block.expansion),
++            )
++
++        layers = []
++        layers.append(
++            block(
++                self.inplanes, planes, stride, downsample, self.groups, self.base_width, dilation, norm_layer
++            )
++        )
++        self.inplanes = planes * block.expansion
++        for i in range(1, blocks):
++            if nonLocalBlock and i == blocks - 1:
++                layers.append(NLBlockND(self.inplanes, self.inplanes, dimension=2))
++            layers.append(
++                block(
++                    self.inplanes,
++                    planes,
++                    groups=self.groups,
++                    base_width=self.base_width,
++                    dilation=dilation,
++                    norm_layer=norm_layer,
++                )
++            )
++
++        return nn.Sequential(*layers)
++
++    def _forward_impl(self, x: Tensor) -> Tensor:
++        # See note [TorchScript super()]
++        x = self.conv1(x)
++        x = self.bn1(x)
++        x = self.relu(x)
++        x = self.maxpool(x)
++
++        x1 = self.layer1(x)
++        x2 = self.layer2(x1)
++        x3 = self.layer3(x2)
++        x4 = self.layer4(x3)
++
++        x = x4
++
++        x = self.relu(self.deconv1(x))
++        x = torch.cat([x, x3.detach()], dim = 1)
++        #x = self.relu(self.dec1(x))
++
++        x = self.relu(self.deconv2(x))
++        x = torch.cat([x, x2.detach()], dim = 1)
++        #x = self.relu(self.dec2(x))
++
++        x = self.relu(self.deconv3(x))
++        x = torch.cat([x[:,:,:-1], x1.detach()], dim = 1)
++        #x = self.dec3(x)
++
++        x = self.deconv4(x)
++
++        #x = torch.sigmoid(x)
++        x = torch.permute(x, (0, 2, 3, 1))
++        x = torch.softmax(x, dim=3)
++        x = torch.permute(x, (0, 3, 1, 2))
++
++        x = torch.clamp(x, min=1e-4, max=1-1e-4)
++
++        return x
++
++    def forward(self, x: Tensor) -> Tensor:
++        return self._forward_impl(x)
++
++
++def makeModel():
++    model = ResNet(BasicBlock, [2, 2, 2, 2], dilation=[1, 2, 2])
++    return model

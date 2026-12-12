@@ -9,7 +9,11 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("--baseline", type=Path, required=True)
 p.add_argument("--candidate", type=Path, required=True)
 p.add_argument("--out", type=Path, required=True)
+p.add_argument("--baseline-visual", type=Path)
+p.add_argument("--candidate-visual", type=Path)
 a = p.parse_args()
+if bool(a.baseline_visual) != bool(a.candidate_visual):
+    p.error("Provide both visual score files together")
 
 
 def read(root):
@@ -66,6 +70,25 @@ checks.append(
 checks[-1].update(
     non_regression=checks[-1]["after"] <= checks[-1]["before"], strict_improvement=False
 )
+if a.baseline_visual:
+    base_visual = json.loads(a.baseline_visual.read_text())
+    new_visual = json.loads(a.candidate_visual.read_text())
+    assert [(r["sequence"], r["frame"], r["gt_id"]) for r in base_visual["team_checks"]] == [
+        (r["sequence"], r["frame"], r["gt_id"]) for r in new_visual["team_checks"]
+    ]
+    assert base_visual["team_labeled"] == new_visual["team_labeled"]
+    for key in ["team_accuracy_including_unmatched_as_wrong", "shot_correct"]:
+        x, y = base_visual[key], new_visual[key]
+        checks.append(
+            {
+                "metric": key,
+                "before": x,
+                "after": y,
+                "direction": "higher",
+                "non_regression": y >= x - 1e-9,
+                "strict_improvement": y > x + 1e-9,
+            }
+        )
 report = {
     "baseline": str(a.baseline),
     "candidate": str(a.candidate),
