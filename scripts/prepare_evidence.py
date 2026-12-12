@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 import pandas as pd
 from evaluate_sportsmot import box_iou
+from scipy.optimize import linear_sum_assignment
 
 
 def metadata(data, partition):
@@ -202,6 +203,11 @@ def score(a):
         )
     teams = {}
     tables = {}
+    gt_paths = {
+        r["name"]: a.data / r["mirror_split"] / r["name"] / "gt/gt.txt"
+        for r, _ in metadata(a.data, a.partition)
+    }
+    ground_truth = {}
     for r in crops:
         name = r["sequence"]
         if name not in tables:
@@ -209,9 +215,23 @@ def score(a):
             teams[name] = json.loads((a.runs / name / "teams.json").read_text())
         t = tables[name]
         p = t[(t.frame == r["frame"]) & (t.kind == "player")]
-        ious = box_iou([r["box_xyxy"]], p[["x1", "y1", "x2", "y2"]].to_numpy(float))[0]
-        best = int(np.argmax(ious)) if len(ious) else None
-        matched = best is not None and ious[best] >= 0.5
+        if name not in ground_truth:
+            g = np.loadtxt(gt_paths[name], delimiter=",", ndmin=2)
+            ground_truth[name] = g[(g[:, 6] != 0) & (g[:, 7] == 1)]
+        gt = ground_truth[name]
+        gt = gt[gt[:, 0] == r["frame"] + 1]
+        boxes = gt[:, 2:6].copy()
+        boxes[:, 2:] += boxes[:, :2]
+        ious = box_iou(boxes, p[["x1", "y1", "x2", "y2"]].to_numpy(float))
+        best = None
+        matched_iou = None
+        if ious.size:
+            left, right = linear_sum_assignment(-((ious >= 0.5) * 1000 + ious))
+            for x, y in zip(left, right, strict=True):
+                if int(gt[x, 1]) == r["gt_id"] and ious[x, y] >= 0.5:
+                    best, matched_iou = int(y), float(ious[x, y])
+                    break
+        matched = best is not None
         pred = p.iloc[best].team if matched else None
         # Baseline anonymous identities explicitly order clusters dark to light.
         expected = (
@@ -223,7 +243,7 @@ def score(a):
             {
                 **r,
                 "matched_track_id": int(p.iloc[best].track_id) if matched else None,
-                "matched_iou": float(ious[best]) if matched else None,
+                "matched_iou": matched_iou,
                 "prediction": pred,
                 "expected_anonymous_team": expected,
                 "correct": pred == expected if expected is not None else None,
@@ -243,6 +263,12 @@ def score(a):
         "team_accuracy_including_unmatched_as_wrong": sum(r["correct"] for r in labeled)
         / len(labeled)
         if labeled
+        else None,
+        "team_total_sampled": len(crops),
+        "team_unratable": len(crops) - len(labeled),
+        "team_accuracy_all_samples_unratable_as_wrong": sum(r["correct"] for r in labeled)
+        / len(crops)
+        if crops
         else None,
         "team_matched_tracks": len(matched),
         "team_conditional_accuracy_on_matched": sum(r["correct"] for r in matched) / len(matched)
