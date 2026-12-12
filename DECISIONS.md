@@ -81,3 +81,278 @@ These records will be appended to the new repository's DECISIONS.md after the co
 - Use unique temporary files and atomic rename for shared model caches. Failed integrity checks preserve existing files; concurrent downloads have direct regression tests. Default player weights live in `PBV_MODEL_DIR` or the run-adjacent cache rather than the repo working directory.
 - Translate numeric CUDA device indexes into PyTorch's `cuda:N` syntax for the court network. CUDA execution cannot be tested on this Mac; CPU and MPS are the available execution paths.
 - These setup/provenance repairs were made after the vision candidate was frozen. They do not change its model bytes, thresholds or predictions; corpus jobs continue using their immutable snapshots and already verified external weights. No EVAL score was used to choose this repair.
+
+## DEV-only player-detector experiment
+
+- DEV measurements show that generic COCO person detections include many spectators and sideline people; the image-space fallback alone does not solve identity continuity. Test an on-court player detector using the public SportsMOT DEV boxes, not new manual labels.
+- Separate internal validation by game with fixed seed 42. Training games: v_4LXTUim5anY, v_4r8QL_wglzQ, v_BgwzTUxJaeU. Internal validation: v_2j7kLB-vEEk. No EVAL frame or result selects weights or hyperparameters. Keep the original confidence thresholds for comparison.
+- Fixed recipe: official YOLO11n initialization, 20 epochs maximum, patience 5 on internal DEV validation, 640-pixel training size, batch 2, workers 0, no image cache, seed 42, deterministic setting, AMP disabled for the Mac. Published GT alone defines player labels. Derived images/labels and checkpoints stay under external runs/real-01/player-finetune.
+- Use explicit train/val image lists so macOS AppleDouble sidecars cannot enter the dataset as images. Validate copied image hashes. A direct regression test checks that EVAL files are never read and all clips from a game stay together.
+- Training may proceed concurrently with the remaining immutable baseline after the candidate DEV jobs release memory. This overlaps independent DEV work without changing the baseline or tuning on EVAL. Keep at most two model jobs active on this 8 GB Mac and enforce the disk floor before new training batches.
+
+- The DEV player-training preparation was executed twice and produced identical manifests. Training/validation image lists exclude AppleDouble entries. A preliminary derived-image folder was moved into the prescribed external run tree before training; no original frame or GT file changed.
+- Wheel building directly into exFAT produced a backend directory-discovery failure after archive creation. Retried on the new native repository filesystem, then copied the small wheel externally and verified the core and upstream license files inside it. This was a packaging/output-filesystem repair, not a vision change.
+
+- Keep the tested NumPy 1.26 ABI (`numpy<2`) for this Python 3.11 release, matching the actual evaluation environment and legacy TrackEval integration. Added a public CPU CI workflow using synthetic data and the pinned official metric fixtures; no SportsMOT data or model downloads are needed by the tests.
+
+## EVAL acceptance policy
+
+- Before candidate EVAL scores are available, define the numeric gate: no decrease in detection precision or recall at the fixed operating point, HOTA, MOTA or IDF1; no increase in official ID switches or failed sequences; at least one strict improvement. Compare the identical full GT-backed EVAL cohort, with two matching measurement runs. Also inspect court overlays and the same blind team-crop audit; a numeric pass does not independently validate court accuracy.
+- Court accepted-frame percentage is a coverage statistic, not an objective to maximize: rejecting demonstrably wrong homographies is allowed by the brief. Report the coverage cost, physical-geometry violations, and visual evidence explicitly. Do not treat a smaller fitting residual as proof of better court coordinates, or a zero-output camera as accurate.
+- The separate player-detector training hypothesis was fixed on DEV before candidate EVAL scores. It uses the published labels, not self-created court annotations. Preserve all individual candidate results and avoid attributing a combined improvement to an unmeasured component.
+
+<!-- SPORT_DECISIONS_START -->
+## Complete sport-categorization decisions
+
+Pinned metadata and first frames were obtained from the permitted public mirrors after the official public GitHub tree and README supplied no basketball sequence list. A fixed court-color / white-line heuristic proposed indoor-court candidates. Direct first-frame visual review decided the sport: every tile in all contact sheets was inspected; seeded full-resolution checks covered all three categories. The heuristic alone cannot distinguish basketball from volleyball. No player GT or EVAL performance was used to select a sport.
+
+Basketball: court key/arcs/center geometry, basketball formations, hoop/backboard where visible. Volleyball: net, volleyball markings/formations and broadcast context. Football: grass pitch, markings and football formations. Each row below is an explicit visual decision. Only basketball receives full sequences; other sports retain categorization previews only.
+
+| Index | Sequence | Mirror split | Visual sport | Full sequence acquired |
+|---:|---|---|---|---|
+| 0 | `v_-6Os86HzwCs_c001` | train | basketball | yes |
+| 1 | `v_-6Os86HzwCs_c003` | train | basketball | yes |
+| 2 | `v_-6Os86HzwCs_c007` | train | basketball | yes |
+| 3 | `v_-6Os86HzwCs_c009` | train | basketball | yes |
+| 4 | `v_1LwtoLPw2TU_c006` | train | volleyball | no |
+| 5 | `v_1LwtoLPw2TU_c012` | train | volleyball | no |
+| 6 | `v_1LwtoLPw2TU_c014` | train | volleyball | no |
+| 7 | `v_1LwtoLPw2TU_c016` | train | volleyball | no |
+| 8 | `v_1yHWGw8DH4A_c029` | train | football | no |
+| 9 | `v_1yHWGw8DH4A_c047` | train | football | no |
+| 10 | `v_1yHWGw8DH4A_c077` | train | football | no |
+| 11 | `v_1yHWGw8DH4A_c601` | train | football | no |
+| 12 | `v_1yHWGw8DH4A_c609` | train | football | no |
+| 13 | `v_1yHWGw8DH4A_c610` | train | football | no |
+| 14 | `v_2j7kLB-vEEk_c001` | train | basketball | yes |
+| 15 | `v_2j7kLB-vEEk_c002` | train | basketball | yes |
+| 16 | `v_2j7kLB-vEEk_c005` | train | basketball | yes |
+| 17 | `v_2j7kLB-vEEk_c007` | train | basketball | yes |
+| 18 | `v_2j7kLB-vEEk_c009` | train | basketball | yes |
+| 19 | `v_2j7kLB-vEEk_c010` | train | basketball | yes |
+| 20 | `v_4LXTUim5anY_c002` | train | basketball | yes |
+| 21 | `v_4LXTUim5anY_c003` | train | basketball | yes |
+| 22 | `v_4LXTUim5anY_c010` | train | basketball | yes |
+| 23 | `v_4LXTUim5anY_c012` | train | basketball | yes |
+| 24 | `v_4LXTUim5anY_c013` | train | basketball | yes |
+| 25 | `v_ApPxnw_Jffg_c001` | train | volleyball | no |
+| 26 | `v_ApPxnw_Jffg_c002` | train | volleyball | no |
+| 27 | `v_ApPxnw_Jffg_c009` | train | volleyball | no |
+| 28 | `v_ApPxnw_Jffg_c015` | train | volleyball | no |
+| 29 | `v_ApPxnw_Jffg_c016` | train | volleyball | no |
+| 30 | `v_CW0mQbgYIF4_c004` | train | volleyball | no |
+| 31 | `v_CW0mQbgYIF4_c005` | train | volleyball | no |
+| 32 | `v_CW0mQbgYIF4_c006` | train | volleyball | no |
+| 33 | `v_Dk3EpDDa3o0_c002` | train | volleyball | no |
+| 34 | `v_Dk3EpDDa3o0_c007` | train | volleyball | no |
+| 35 | `v_HdiyOtliFiw_c003` | train | football | no |
+| 36 | `v_HdiyOtliFiw_c004` | train | football | no |
+| 37 | `v_HdiyOtliFiw_c008` | train | football | no |
+| 38 | `v_HdiyOtliFiw_c010` | train | football | no |
+| 39 | `v_HdiyOtliFiw_c602` | train | football | no |
+| 40 | `v_dChHNGIfm4Y_c003` | train | volleyball | no |
+| 41 | `v_gQNyhv8y0QY_c003` | train | football | no |
+| 42 | `v_gQNyhv8y0QY_c012` | train | football | no |
+| 43 | `v_gQNyhv8y0QY_c013` | train | football | no |
+| 44 | `v_iIxMOsCGH58_c013` | train | football | no |
+| 45 | `v_00HRwkvvjtQ_c001` | val | basketball | yes |
+| 46 | `v_00HRwkvvjtQ_c003` | val | basketball | yes |
+| 47 | `v_00HRwkvvjtQ_c005` | val | basketball | yes |
+| 48 | `v_00HRwkvvjtQ_c007` | val | basketball | yes |
+| 49 | `v_00HRwkvvjtQ_c008` | val | basketball | yes |
+| 50 | `v_00HRwkvvjtQ_c011` | val | basketball | yes |
+| 51 | `v_0kUtTtmLaJA_c004` | val | volleyball | no |
+| 52 | `v_0kUtTtmLaJA_c005` | val | volleyball | no |
+| 53 | `v_0kUtTtmLaJA_c006` | val | volleyball | no |
+| 54 | `v_0kUtTtmLaJA_c007` | val | volleyball | no |
+| 55 | `v_0kUtTtmLaJA_c008` | val | volleyball | no |
+| 56 | `v_0kUtTtmLaJA_c010` | val | volleyball | no |
+| 57 | `v_2QhNRucNC7E_c017` | val | football | no |
+| 58 | `v_4-EmEtrturE_c009` | val | volleyball | no |
+| 59 | `v_4r8QL_wglzQ_c001` | val | basketball | yes |
+| 60 | `v_5ekaksddqrc_c001` | val | basketball | yes |
+| 61 | `v_5ekaksddqrc_c002` | val | basketball | yes |
+| 62 | `v_5ekaksddqrc_c003` | val | basketball | yes |
+| 63 | `v_5ekaksddqrc_c004` | val | basketball | yes |
+| 64 | `v_5ekaksddqrc_c005` | val | basketball | yes |
+| 65 | `v_9MHDmAMxO5I_c002` | val | volleyball | no |
+| 66 | `v_9MHDmAMxO5I_c003` | val | volleyball | no |
+| 67 | `v_9MHDmAMxO5I_c004` | val | volleyball | no |
+| 68 | `v_9MHDmAMxO5I_c006` | val | volleyball | no |
+| 69 | `v_9MHDmAMxO5I_c009` | val | volleyball | no |
+| 70 | `v_BgwzTUxJaeU_c008` | val | basketball | yes |
+| 71 | `v_BgwzTUxJaeU_c012` | val | basketball | yes |
+| 72 | `v_BgwzTUxJaeU_c014` | val | basketball | yes |
+| 73 | `v_G-vNjfx1GGc_c004` | val | football | no |
+| 74 | `v_G-vNjfx1GGc_c008` | val | football | no |
+| 75 | `v_G-vNjfx1GGc_c600` | val | football | no |
+| 76 | `v_G-vNjfx1GGc_c601` | val | football | no |
+| 77 | `v_ITo3sCnpw_k_c007` | val | football | no |
+| 78 | `v_ITo3sCnpw_k_c010` | val | football | no |
+| 79 | `v_ITo3sCnpw_k_c011` | val | football | no |
+| 80 | `v_ITo3sCnpw_k_c012` | val | football | no |
+| 81 | `v_cC2mHWqMcjk_c007` | val | volleyball | no |
+| 82 | `v_cC2mHWqMcjk_c008` | val | volleyball | no |
+| 83 | `v_cC2mHWqMcjk_c009` | val | volleyball | no |
+| 84 | `v_dw7LOz17Omg_c053` | val | football | no |
+| 85 | `v_dw7LOz17Omg_c067` | val | football | no |
+| 86 | `v_i2_L4qquVg0_c006` | val | football | no |
+| 87 | `v_i2_L4qquVg0_c007` | val | football | no |
+| 88 | `v_i2_L4qquVg0_c009` | val | football | no |
+| 89 | `v_i2_L4qquVg0_c010` | val | football | no |
+| 90 | `v_-9kabh1K8UA_c008` | test | basketball | yes |
+| 91 | `v_-9kabh1K8UA_c009` | test | basketball | yes |
+| 92 | `v_-9kabh1K8UA_c010` | test | basketball | yes |
+| 93 | `v_-hhDbvY5aAM_c001` | test | football | no |
+| 94 | `v_-hhDbvY5aAM_c002` | test | football | no |
+| 95 | `v_-hhDbvY5aAM_c005` | test | football | no |
+| 96 | `v_-hhDbvY5aAM_c006` | test | football | no |
+| 97 | `v_-hhDbvY5aAM_c007` | test | football | no |
+| 98 | `v_-hhDbvY5aAM_c008` | test | football | no |
+| 99 | `v_-hhDbvY5aAM_c009` | test | football | no |
+| 100 | `v_-hhDbvY5aAM_c011` | test | football | no |
+| 101 | `v_-hhDbvY5aAM_c012` | test | football | no |
+| 102 | `v_-hhDbvY5aAM_c600` | test | football | no |
+| 103 | `v_-hhDbvY5aAM_c602` | test | football | no |
+| 104 | `v_1UDUODIBSsc_c001` | test | football | no |
+| 105 | `v_1UDUODIBSsc_c004` | test | football | no |
+| 106 | `v_1UDUODIBSsc_c015` | test | football | no |
+| 107 | `v_1UDUODIBSsc_c037` | test | football | no |
+| 108 | `v_1UDUODIBSsc_c055` | test | football | no |
+| 109 | `v_1UDUODIBSsc_c056` | test | football | no |
+| 110 | `v_1UDUODIBSsc_c063` | test | football | no |
+| 111 | `v_1UDUODIBSsc_c067` | test | football | no |
+| 112 | `v_1UDUODIBSsc_c090` | test | football | no |
+| 113 | `v_1UDUODIBSsc_c103` | test | football | no |
+| 114 | `v_1UDUODIBSsc_c111` | test | football | no |
+| 115 | `v_1UDUODIBSsc_c113` | test | football | no |
+| 116 | `v_1UDUODIBSsc_c601` | test | football | no |
+| 117 | `v_1UDUODIBSsc_c602` | test | football | no |
+| 118 | `v_1UDUODIBSsc_c603` | test | football | no |
+| 119 | `v_1UDUODIBSsc_c606` | test | football | no |
+| 120 | `v_1UDUODIBSsc_c609` | test | football | no |
+| 121 | `v_1UDUODIBSsc_c615` | test | football | no |
+| 122 | `v_2BhBRkkAqbQ_c002` | test | basketball | yes |
+| 123 | `v_2ChiYdg5bxI_c039` | test | football | no |
+| 124 | `v_2ChiYdg5bxI_c044` | test | football | no |
+| 125 | `v_2ChiYdg5bxI_c046` | test | football | no |
+| 126 | `v_2ChiYdg5bxI_c058` | test | football | no |
+| 127 | `v_2ChiYdg5bxI_c067` | test | football | no |
+| 128 | `v_2ChiYdg5bxI_c072` | test | football | no |
+| 129 | `v_2ChiYdg5bxI_c086` | test | football | no |
+| 130 | `v_2ChiYdg5bxI_c115` | test | football | no |
+| 131 | `v_2ChiYdg5bxI_c120` | test | football | no |
+| 132 | `v_2ChiYdg5bxI_c128` | test | football | no |
+| 133 | `v_2ChiYdg5bxI_c135` | test | football | no |
+| 134 | `v_2ChiYdg5bxI_c136` | test | football | no |
+| 135 | `v_2ChiYdg5bxI_c600` | test | football | no |
+| 136 | `v_2ChiYdg5bxI_c601` | test | football | no |
+| 137 | `v_2ChiYdg5bxI_c602` | test | football | no |
+| 138 | `v_2Dnx8BpgUEs_c003` | test | volleyball | no |
+| 139 | `v_2Dnx8BpgUEs_c005` | test | volleyball | no |
+| 140 | `v_2Dnx8BpgUEs_c006` | test | volleyball | no |
+| 141 | `v_2Dnx8BpgUEs_c007` | test | volleyball | no |
+| 142 | `v_2Dw9QNH5KtU_c001` | test | volleyball | no |
+| 143 | `v_2Dw9QNH5KtU_c003` | test | volleyball | no |
+| 144 | `v_2Dw9QNH5KtU_c004` | test | volleyball | no |
+| 145 | `v_2Dw9QNH5KtU_c007` | test | volleyball | no |
+| 146 | `v_2Dw9QNH5KtU_c008` | test | volleyball | no |
+| 147 | `v_2Dw9QNH5KtU_c012` | test | volleyball | no |
+| 148 | `v_2Dw9QNH5KtU_c014` | test | volleyball | no |
+| 149 | `v_2Dw9QNH5KtU_c018` | test | volleyball | no |
+| 150 | `v_42VrMbd68Zg_c003` | test | basketball | yes |
+| 151 | `v_42VrMbd68Zg_c004` | test | basketball | yes |
+| 152 | `v_42VrMbd68Zg_c011` | test | basketball | yes |
+| 153 | `v_42VrMbd68Zg_c012` | test | basketball | yes |
+| 154 | `v_6OLC1-bhioc_c001` | test | basketball | yes |
+| 155 | `v_6OLC1-bhioc_c003` | test | basketball | yes |
+| 156 | `v_6OLC1-bhioc_c005` | test | basketball | yes |
+| 157 | `v_6OLC1-bhioc_c007` | test | basketball | yes |
+| 158 | `v_6OLC1-bhioc_c008` | test | basketball | yes |
+| 159 | `v_6OLC1-bhioc_c009` | test | basketball | yes |
+| 160 | `v_6OLC1-bhioc_c011` | test | basketball | yes |
+| 161 | `v_6OLC1-bhioc_c012` | test | basketball | yes |
+| 162 | `v_6OLC1-bhioc_c013` | test | basketball | yes |
+| 163 | `v_6OLC1-bhioc_c014` | test | basketball | yes |
+| 164 | `v_6oTxfzKdG6Q_c004` | test | basketball | yes |
+| 165 | `v_6oTxfzKdG6Q_c015` | test | basketball | yes |
+| 166 | `v_7FTsO8S3h88_c001` | test | basketball | yes |
+| 167 | `v_7FTsO8S3h88_c004` | test | basketball | yes |
+| 168 | `v_7FTsO8S3h88_c005` | test | basketball | yes |
+| 169 | `v_7FTsO8S3h88_c006` | test | basketball | yes |
+| 170 | `v_7FTsO8S3h88_c007` | test | basketball | yes |
+| 171 | `v_7FTsO8S3h88_c008` | test | basketball | yes |
+| 172 | `v_82WN8C8qJmI_c002` | test | basketball | yes |
+| 173 | `v_82WN8C8qJmI_c003` | test | basketball | yes |
+| 174 | `v_82WN8C8qJmI_c004` | test | basketball | yes |
+| 175 | `v_82WN8C8qJmI_c005` | test | basketball | yes |
+| 176 | `v_82WN8C8qJmI_c014` | test | basketball | yes |
+| 177 | `v_8rG1vjmJHr4_c004` | test | volleyball | no |
+| 178 | `v_8rG1vjmJHr4_c005` | test | volleyball | no |
+| 179 | `v_8rG1vjmJHr4_c006` | test | volleyball | no |
+| 180 | `v_8rG1vjmJHr4_c007` | test | volleyball | no |
+| 181 | `v_8rG1vjmJHr4_c008` | test | volleyball | no |
+| 182 | `v_8rG1vjmJHr4_c010` | test | volleyball | no |
+| 183 | `v_9p0i81kAEwE_c002` | test | volleyball | no |
+| 184 | `v_9p0i81kAEwE_c003` | test | volleyball | no |
+| 185 | `v_9p0i81kAEwE_c006` | test | volleyball | no |
+| 186 | `v_9p0i81kAEwE_c007` | test | volleyball | no |
+| 187 | `v_9p0i81kAEwE_c008` | test | volleyball | no |
+| 188 | `v_9p0i81kAEwE_c009` | test | volleyball | no |
+| 189 | `v_9p0i81kAEwE_c010` | test | volleyball | no |
+| 190 | `v_9p0i81kAEwE_c013` | test | volleyball | no |
+| 191 | `v_9p0i81kAEwE_c014` | test | volleyball | no |
+| 192 | `v_9p0i81kAEwE_c015` | test | volleyball | no |
+| 193 | `v_9p0i81kAEwE_c018` | test | volleyball | no |
+| 194 | `v_9p0i81kAEwE_c019` | test | volleyball | no |
+| 195 | `v_A4OJhlI6hgc_c001` | test | basketball | yes |
+| 196 | `v_A4OJhlI6hgc_c002` | test | basketball | yes |
+| 197 | `v_A4OJhlI6hgc_c003` | test | basketball | yes |
+| 198 | `v_A4OJhlI6hgc_c005` | test | basketball | yes |
+| 199 | `v_A4OJhlI6hgc_c601` | test | basketball | yes |
+| 200 | `v_BdD9xu0E2H4_c003` | test | basketball | yes |
+| 201 | `v_BdD9xu0E2H4_c004` | test | basketball | yes |
+| 202 | `v_BdD9xu0E2H4_c006` | test | basketball | yes |
+| 203 | `v_BdD9xu0E2H4_c010` | test | basketball | yes |
+| 204 | `v_BdD9xu0E2H4_c011` | test | basketball | yes |
+| 205 | `v_BdD9xu0E2H4_c013` | test | basketball | yes |
+| 206 | `v_DjtFlW2eHFI_c614` | test | football | no |
+| 207 | `v_DjtFlW2eHFI_c616` | test | football | no |
+| 208 | `v_aAb0psypDj4_c003` | test | volleyball | no |
+| 209 | `v_aAb0psypDj4_c006` | test | volleyball | no |
+| 210 | `v_aAb0psypDj4_c008` | test | volleyball | no |
+| 211 | `v_aAb0psypDj4_c009` | test | volleyball | no |
+| 212 | `v_aVfJwdQxCsU_c001` | test | basketball | yes |
+| 213 | `v_aVfJwdQxCsU_c007` | test | basketball | yes |
+| 214 | `v_aVfJwdQxCsU_c015` | test | basketball | yes |
+| 215 | `v_bQNDRprvpus_c001` | test | basketball | yes |
+| 216 | `v_bQNDRprvpus_c003` | test | basketball | yes |
+| 217 | `v_bQNDRprvpus_c005` | test | basketball | yes |
+| 218 | `v_bQNDRprvpus_c007` | test | basketball | yes |
+| 219 | `v_bQNDRprvpus_c008` | test | basketball | yes |
+| 220 | `v_bhWjlAEICp8_c003` | test | volleyball | no |
+| 221 | `v_bhWjlAEICp8_c004` | test | volleyball | no |
+| 222 | `v_bhWjlAEICp8_c006` | test | volleyball | no |
+| 223 | `v_bhWjlAEICp8_c008` | test | volleyball | no |
+| 224 | `v_bhWjlAEICp8_c009` | test | volleyball | no |
+| 225 | `v_bhWjlAEICp8_c010` | test | volleyball | no |
+| 226 | `v_bhWjlAEICp8_c014` | test | volleyball | no |
+| 227 | `v_bhWjlAEICp8_c018` | test | volleyball | no |
+| 228 | `v_czYZnO9QxYQ_c002` | test | volleyball | no |
+| 229 | `v_czYZnO9QxYQ_c005` | test | volleyball | no |
+| 230 | `v_czYZnO9QxYQ_c008` | test | volleyball | no |
+| 231 | `v_czYZnO9QxYQ_c012` | test | volleyball | no |
+| 232 | `v_czYZnO9QxYQ_c013` | test | volleyball | no |
+| 233 | `v_czYZnO9QxYQ_c014` | test | volleyball | no |
+| 234 | `v_czYZnO9QxYQ_c016` | test | volleyball | no |
+| 235 | `v_czYZnO9QxYQ_c020` | test | volleyball | no |
+| 236 | `v_foGDoBblREI_c002` | test | football | no |
+| 237 | `v_foGDoBblREI_c008` | test | football | no |
+| 238 | `v_iF9bKPWdZlc_c001` | test | football | no |
+| 239 | `v_iF9bKPWdZlc_c003` | test | football | no |
+<!-- SPORT_DECISIONS_END -->
+
+- Product reporting policy: fewer than 20 complete role-aligned possessions is explicitly “insufficient data (N possessions)”; computed clusters remain available as smoke-test artifacts, but the default video does not present them as authentic recurring plays. Twenty is a conservative display floor, not a statistical validation criterion. No cross-game pooling of anonymous teams. Empty role centers now contain explicit NaNs instead of uninitialized memory.
+- Automatic device selection now prefers CUDA, then available Apple MPS, then CPU. Corpus experiments already specify MPS explicitly, so this interface change does not change their inference device. CPU remains selectable. CLI completion explicitly warns when calibration abstains and metric court positions are unavailable.
+
+- Acquisition accepted: all 80 visually classified basketball sequences, 67,635 original frames and 80 H.264 conversions are retained externally. Two complete hash passes matched 67,825 files (18,426,929,863 bytes), manifest SHA-256 c62ab205c914a190c31ea881180039bce979e5a6684c8ebba6836f29592cd50c; zero mismatches. INPUT.md and SPLIT.md replace earlier blocked source-check reports; historical source errors remain in source-discovery logs.

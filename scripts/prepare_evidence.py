@@ -211,8 +211,20 @@ def score(a):
     for r in crops:
         name = r["sequence"]
         if name not in tables:
-            tables[name] = pd.read_parquet(a.runs / name / "teams.parquet")
-            teams[name] = json.loads((a.runs / name / "teams.json").read_text())
+            table_path = a.runs / name / "teams.parquet"
+            team_path = a.runs / name / "teams.json"
+            tables[name] = (
+                pd.read_parquet(table_path)
+                if table_path.exists()
+                else pd.DataFrame(
+                    columns=["frame", "kind", "x1", "y1", "x2", "y2", "track_id", "team"]
+                )
+            )
+            teams[name] = (
+                json.loads(team_path.read_text())
+                if team_path.exists()
+                else {"names": ["Home", "Away"], "identity_source": "missing artifact"}
+            )
         t = tables[name]
         p = t[(t.frame == r["frame"]) & (t.kind == "player")]
         if name not in ground_truth:

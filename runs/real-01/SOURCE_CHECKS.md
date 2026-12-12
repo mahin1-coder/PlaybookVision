@@ -1,15 +1,9 @@
-# SportsMOT source-check verification
+# SportsMOT source checks — acquisition complete
 
-The source checker was executed twice. A subsequent comparison of the saved JSON records asserted that the repositories, HTTP outcomes/errors, and skipped-official-source outcomes agree.
+The earlier login/source blocker is resolved. The official public repository was inspected first. It lacks the requested basketball list, so the explicitly authorized visual fallback was used. Hellfire98 supplied metadata and some previews but missing CDN objects returned HTTP 404; the previously authorized Lekim89 public mirror supplied the full basketball data without a login.
 
-- Checker: `scripts/check_sportsmot_sources.py`.
-- Records: `/Volumes/Untitled/playbookvision-data/sportsmot/acquisition-check-1.json` and `acquisition-check-2.json`.
-- Integrity: `/Volumes/Untitled/playbookvision-data/sportsmot/metadata.SHA256SUMS` hashes those two metadata records. It is not a manifest of acquired footage.
-- Dataset payload acquired by this attempt: 0 files, 0 bytes.
-- New source-guard regression checks: **8 passed**, confirmed in two completed test invocations. Cases cover ordered source selection, stopping at the first usable category map, refusing official-source access without an existing login, and rejecting invalid/duplicate split identifiers.
-- The full pre-existing CV regression suite was attempted but did not complete: the process blocked on local file reads before reporting results. It was terminated; no claim that the full suite currently passes is made. No pipeline/threshold source was modified and no CV fix was accepted.
-- A Git whitespace-diff verification also blocked while mapping a loose Git object and was terminated. New checker/test files were already Ruff-checked and formatted. Neither blocked command produced a test assertion or a completed Git diff.
+The source audit and all per-sequence sport decisions are preserved in `/Volumes/Untitled/playbookvision-data/sportsmot/source-discovery` and DECISIONS.md. Only basketball sequences were fully downloaded; other sports have classification previews only. No YouTube source was used.
 
-Bounded process samples were saved to the external drive as `sportsmot/pytest-stall-sample.txt` and `sportsmot/git-stall-sample.txt`. Earlier default pytest startups were observed waiting in pytest cache JSON loading. No cache or Git object was deleted to hide the condition.
+Two complete hash passes agree: 67825 verified files, 80 basketball sequences, 67635 original frames, 80 MP4 conversions, 30 clips with public player GT, 18426929863 bytes. No hash mismatches. Manifest SHA-256: `c62ab205c914a190c31ea881180039bce979e5a6684c8ebba6836f29592cd50c`.
 
-No baseline, game split, real metric, court annotation, or media export was started after the source gate failed.
+See INPUT.md for source revision, license, citation, dimensions, frame rate, duration and per-video SHA-256; SPLIT.md for the fixed game split. Dataset content, annotations and videos are excluded from Git. Earlier failures are retained in Git history and the external source-discovery logs.

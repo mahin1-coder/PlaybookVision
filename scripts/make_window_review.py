@@ -5,11 +5,17 @@ It is never used as pipeline input or as a public tracking demonstration.
 """
 
 from __future__ import annotations
-import argparse, json, subprocess
+
+import argparse
+import json
+import subprocess
 from pathlib import Path
-import cv2, numpy as np, pandas as pd
-from scipy.optimize import linear_sum_assignment
+
+import cv2
+import numpy as np
+import pandas as pd
 from evaluate_sportsmot import box_iou, official_metrics
+from scipy.optimize import linear_sum_assignment
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("--data", type=Path, required=True)

@@ -107,7 +107,7 @@ def serial(value):
     raise TypeError(type(value).__name__)
 
 
-def evaluate(data, runs, out, partition, trackeval_path=None):
+def evaluate(data, runs, out, partition, trackeval_path=None, names=None):
     data = pathlib.Path(data)
     runs = pathlib.Path(runs)
     out = pathlib.Path(out)
@@ -115,6 +115,15 @@ def evaluate(data, runs, out, partition, trackeval_path=None):
     split = json.loads((data / "game-split.json").read_text())
     metadata = {r["name"]: r for r in json.loads((data / "basketball-metadata.json").read_text())}
     selected = [r for r in split["sequences"] if r["partition"] == partition and r["gt_expected"]]
+    if names:
+        if partition != "DEV":
+            raise ValueError(
+                "Named development subsets are allowed only on DEV; score all EVAL sequences"
+            )
+        available = {r["name"] for r in selected}
+        if not set(names) <= available:
+            raise ValueError("Unknown or non-DEV sequence in development subset")
+        selected = [r for r in selected if r["name"] in names]
     pred_root = out / "trackeval_predictions"
     sequence_info = {}
     records = []
@@ -223,6 +232,44 @@ def evaluate(data, runs, out, partition, trackeval_path=None):
     tracking, raw, messages = official_metrics(
         data, pred_root, sequence_info, out / "trackeval", trackeval_path
     )
+    te = load_trackeval(trackeval_path)
+    raw_sequences = raw[next(iter(raw))]["pbv"]
+    by_game = []
+    for game in sorted({r["game"] for r in records}):
+        group = [r for r in records if r["game"] == game]
+        keys = [r["mirror_split"] + "/" + r["name"] for r in group]
+        values = {key: raw_sequences[key]["pedestrian"] for key in keys}
+        h = te.metrics.HOTA().combine_sequences({k: v["HOTA"] for k, v in values.items()})
+        c = te.metrics.CLEAR({"PRINT_CONFIG": False}).combine_sequences(
+            {k: v["CLEAR"] for k, v in values.items()}
+        )
+        identity = te.metrics.Identity({"PRINT_CONFIG": False}).combine_sequences(
+            {k: v["Identity"] for k, v in values.items()}
+        )
+        tp = sum(r["tp_iou_05"] for r in group)
+        fp = sum(r["fp_iou_05"] for r in group)
+        fn = sum(r["fn_iou_05"] for r in group)
+        main = sum(r["main_view_frames"] for r in group)
+        by_game.append(
+            {
+                "game": game,
+                "sequences": len(group),
+                "frames": sum(r["frames"] for r in group),
+                "detection_precision_iou_05": tp / (tp + fp) if tp + fp else None,
+                "detection_recall_iou_05": tp / (tp + fn) if tp + fn else None,
+                "accepted_homography_percent_of_main": 100
+                * sum(r["accepted_main_frames"] for r in group)
+                / main
+                if main
+                else None,
+                "tracking": {
+                    "HOTA": float(np.mean(h["HOTA"]) * 100),
+                    "MOTA": float(c["MOTA"] * 100),
+                    "IDF1": float(identity["IDF1"] * 100),
+                    "ID_switches": int(c["IDSW"]),
+                },
+            }
+        )
     report = {
         "partition": partition,
         "cohort": "all GT-backed sequences in fixed game split; every GT frame scored",
@@ -252,6 +299,8 @@ def evaluate(data, runs, out, partition, trackeval_path=None):
         ),
         "tracking": tracking,
         "per_sequence": records,
+        "per_game": by_game,
+        "development_subset": sorted(names) if names else None,
         "trackeval_source": str(trackeval_path),
         "prediction_scope": "tracks.parquet player rows, including explicitly interpolated short gaps; frame indexes converted 0-based to MOT 1-based",
         "unmatched_warning": "GT-unmatched predictions proxy referee/off-court false positives; also include duplicates and localization errors.",
@@ -278,8 +327,11 @@ def main():
     p.add_argument("--out", type=pathlib.Path, required=True)
     p.add_argument("--partition", choices=["DEV", "EVAL"], required=True)
     p.add_argument("--trackeval", type=pathlib.Path, required=True)
+    p.add_argument(
+        "--sequence", action="append", help="DEV-only diagnostic subset; never filter EVAL"
+    )
     a = p.parse_args()
-    evaluate(a.data, a.runs, a.out, a.partition, a.trackeval)
+    evaluate(a.data, a.runs, a.out, a.partition, a.trackeval, a.sequence)
 
 
 if __name__ == "__main__":

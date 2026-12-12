@@ -18,6 +18,11 @@ p.add_argument("--gt-only", action="store_true")
 p.add_argument("--until", default="render")
 p.add_argument("--workers", type=int, default=1)
 p.add_argument("--device")
+p.add_argument(
+    "--config",
+    type=pathlib.Path,
+    help="One global experiment configuration for the complete cohort",
+)
 a = p.parse_args()
 split = json.loads((a.data / "game-split.json").read_text())
 rows = [
@@ -28,6 +33,7 @@ rows = [
 ]
 a.out.mkdir(parents=True, exist_ok=True)
 env = os.environ.copy()
+env["PBV_MODEL_DIR"] = str(a.data.parent / "models")
 if a.source:
     env["PYTHONPATH"] = str(a.source / "src")
 for key, value in {
@@ -57,6 +63,8 @@ def run(row):
     started = time.monotonic()
     if a.device:
         cmd += ["--device", a.device]
+    if a.config:
+        cmd += ["--config", str(a.config.resolve())]
     with (out / "corpus-command.log").open("w") as log:
         r = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT)
     result = {
