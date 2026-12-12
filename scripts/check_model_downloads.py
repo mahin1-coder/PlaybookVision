@@ -1,4 +1,4 @@
-"""Check that both default models can be acquired without manually placing weights."""
+"""Check that all default models can be acquired without manually placing weights."""
 
 import argparse
 import hashlib
@@ -22,7 +22,12 @@ checks = [("court", lambda: weights_path(ctx))]
 if not a.court_only:
     from playbookvision.models import player_model_path
 
-    checks.append(("player", lambda: Path(player_model_path(ctx, "yolo11n.pt"))))
+    checks.extend(
+        [
+            ("player", lambda: Path(player_model_path(ctx, ctx.config["detect"]["model"]))),
+            ("ball", lambda: Path(player_model_path(ctx, ctx.config["detect"]["ball_model"]))),
+        ]
+    )
 for name, fn in checks:
     try:
         path = fn()

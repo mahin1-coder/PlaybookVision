@@ -88,3 +88,5 @@ htmlcov/
 # Generated source-replay verification and AppleDouble sidecars
 .experiment-verify/
 ._*
+
+.build-tmp/

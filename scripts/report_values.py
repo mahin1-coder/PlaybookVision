@@ -9,3 +9,9 @@ def headline_lines(metrics):
         f"Tracking: HOTA {t['HOTA']:.2f} | MOTA {t['MOTA']:.2f} | IDF1 {t['IDF1']:.2f} | ID switches {t['ID_switches']}",
         f"Court: {metrics['accepted_homography_percent_of_main']:.2f}% of main-view frames accepted; accuracy unverified",
     ]
+
+
+def unscored_line(summary):
+    value = summary["accepted_homography_percent_of_main"]
+    coverage = f"{value:.2f}%" if value is not None else "unavailable"
+    return f"Extra unscored EVAL: court acceptance {coverage} across {summary['clips']} clips"

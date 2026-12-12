@@ -1,0 +1,13 @@
+{
+  "video": "/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin.mp4",
+  "sha256": "0f4074ed138ab713847c25072afc2a1e64b6d24211fc1ad5825c71a36d8e2043",
+  "method": "Native video_view: full 0\u201362.0667s overview at 0.25 fps, all pages, plus 16\u201320s at 1 fps; frames visually inspected by the assistant. No audio track.",
+  "findings": [
+    "Opening title and arrow are readable and match the requested wording. All sampled source panels render and the live court dots/trails change with source motion.",
+    "Two FIBA broadcasts are visible; no NCAA showcase segment is implied. Source selection is a qualitative accepted-interval selection, not representative average coverage.",
+    "Court placement is coarse. Some dots approach or cross the template boundary, identities fragment, and anonymous jersey-group mistakes remain visible. These are model limitations, not verified physical coordinates.",
+    "DRAFT, approximate geometry, selected-footage and ball-candidate notices are visible. No authentic playbook montage or GT boxes are inserted.",
+    "The limitation and closing cards are readable, include zero acceptance on 18 additional clips, match report headline numbers, and retain the exact SportsMOT credit."
+  ],
+  "usable_as": "An honest, silent research-prototype progress demo; not proof of universal court reconstruction or tactical recognition."
+}

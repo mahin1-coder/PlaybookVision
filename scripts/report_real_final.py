@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-from report_values import headline_lines
+from report_values import headline_lines, unscored_line
 
 
 def read(path):
@@ -78,9 +78,10 @@ def main():
     text = [
         "# PlaybookVision — real-footage final report",
         "",
-        "PlaybookVision now accepts MP4/MOV broadcasts without per-video setup, saves reusable stage artifacts, and preserves image-space tracking when court calibration is unavailable. It remains a research prototype: precise court reconstruction on every basketball broadcast and recovery of a real offensive playbook are not established. The showcase uses selected EVAL intervals with accepted calibration and is marked DRAFT. Read the coverage and failure examples alongside the tracking scores.",
+        f"PlaybookVision runs MP4/MOV broadcasts without per-video setup and retains image-space tracking when calibration is unavailable. Automatic court registration remains the main failure: {best['accepted_homography_percent_of_main']:.2f}% acceptance on scored EVAL and {unscored['accepted_homography_percent_of_main']:.2f}% on {unscored['clips']} additional held-out clips. This research release does not yet deliver reliable 2D reconstruction on arbitrary broadcasts or a real offensive playbook. The DRAFT showcase uses selected accepted intervals; its footage is not representative of average court coverage.",
         "",
         *headlines,
+        unscored_line(unscored),
         "",
         f"Source repository: {a.repository}. The footage and large artifacts stay on the external drive; dataset content is not redistributed in Git. LinkedIn video: `/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin.mp4`; draft demo: `/Volumes/Untitled/playbookvision-data/runs/real-01/demo_DRAFT.mp4`.",
         "",
@@ -131,9 +132,9 @@ def main():
         "",
         f"**Court:** {best['accepted_homography_percent_of_main']:.2f}% of main-view frames accepted. Median internal fit/propagation residual: {best['median_internal_fit_residual_ft'] if best['median_internal_fit_residual_ft'] is not None else 'unavailable'} template feet. This is not independent court accuracy. Hough-intersection consistency: {lines['sampled_accepted_frames']} sampled accepted frames, {lines['automatic_matches']} automatic gated matches; conditional median {lines['median_intersection_residual_pixels_at_width_640']} pixels at width 640 / {lines['median_intersection_residual_template_feet']} template feet. The correspondences are unlabeled, may extrapolate visible Hough segments, and are conditional on a 30-pixel match gate. No true court-coordinate reprojection accuracy is available.",
         "",
-        f"**Detection/tracking:** {best['average_player_detections_per_source_frame']:.3f} primary player detections per source frame; {best['unmatched_detections']} unmatched detections and {best['false_negatives']} missed GT boxes. GT-unmatched detections proxy referee/off-court false positives but also include duplicates/localization errors. Primary detection metrics use the declared 0.25 threshold. If the low-confidence ByteTrack repair is selected, its separate association stream is preserved; every emitted track, including weaker matches and short interpolated gaps, is scored by TrackEval. A ten-player output cap does not prove that all ten are actual players.",
+        f"**Detection/tracking:** {best['average_player_detections_per_source_frame']:.3f} primary player detections per source frame; {best['unmatched_detections']} unmatched detections and {best['false_negatives']} missed GT boxes. GT-unmatched detections proxy referee/off-court false positives but also include duplicates/localization errors. Primary detection metrics use the declared 0.25 threshold. The selected version uses primary player detections for association; the separate low-confidence repair was rejected. Every emitted track, including short interpolated gaps, is scored by TrackEval. A ten-player output cap does not prove that all ten are actual players.",
         "",
-        f"**Teams:** fixed 50 GT-player crops, {visual['team_unratable']} unratable. Ratable end-to-end result: {visual['team_correct_including_unmatched_as_wrong']}/{visual['team_labeled']} = {100 * visual['team_accuracy_including_unmatched_as_wrong']:.2f}% (unmatched tracks count wrong). Matched-track-only result: {100 * visual['team_conditional_accuracy_on_matched']:.2f}% on {visual['team_matched_tracks']} crops. Strict all-50 result, counting the unratable crop wrong: {100 * visual['team_accuracy_all_samples_unratable_as_wrong']:.2f}%. These are visually reviewed anonymous light/dark jersey groups, not roster/team-name accuracy. Crop 37 was occluded and retained rather than replaced. Contact sheets: `/Volumes/Untitled/playbookvision-data/runs/real-01/visual-eval/team_crops_1.jpg` and `team_crops_2.jpg`.",
+        f"**Teams:** fixed 50 GT-player crops, {visual['team_unratable']} unratable. Ratable end-to-end result: {visual['team_correct_including_unmatched_as_wrong']}/{visual['team_labeled']} = {100 * visual['team_accuracy_including_unmatched_as_wrong']:.2f}% (unmatched tracks count wrong). Matched-track-only result: {100 * visual['team_conditional_accuracy_on_matched']:.2f}% on {visual['team_matched_tracks']} crops. Strict all-50 result, counting the unratable crop wrong: {100 * visual['team_accuracy_all_samples_unratable_as_wrong']:.2f}%. The baseline conditional score was 90.00% on only 30 matched crops; the selected conditional score is lower on a different, larger matched subset. The declared gate uses the fixed-population end-to-end score, which improved from 27/49 to 37/49. This does not establish a better color classifier in isolation. These are visually reviewed anonymous light/dark jersey groups, not roster/team-name accuracy. Crop 37 was occluded and retained rather than replaced. Contact sheets: `/Volumes/Untitled/playbookvision-data/runs/real-01/visual-eval/team_crops_1.jpg` and `team_crops_2.jpg`.",
         "",
         f"**Possessions/roles:** {down['possession_hypotheses']} unvalidated possession hypotheses; {down['role_complete_possessions']} usable five-role tensors; exclusions: `{json.dumps(down['role_exclusion_reasons'], sort_keys=True)}`. There are no possession/role labels, so counts are not accuracy.",
         "",
@@ -216,17 +217,17 @@ def main():
     (a.out / "FINAL_REPORT.md").write_text("\n".join(text))
     post = f"""I built PlaybookVision to turn basketball broadcasts into player trajectories.
 
-It is an open-source Python research pipeline that detects and tracks players, groups jerseys into anonymous teams, and estimates positions on a 2D court. It accepts MP4/MOV inputs, runs locally, and caches each stage so experiments can be repeated. Court calibration can abstain rather than invent coordinates.
+This open-source Python research pipeline tracks players, groups jersey colors, and estimates positions on a 2D court. It accepts MP4/MOV inputs, runs locally, and caches stages. Calibration can abstain rather than invent coordinates.
 
-The attached DRAFT shows selected accepted intervals from EVAL games. The numbers below use every frame of {best["sequences"]} GT-backed clips from {best["games"]} held-out games ({best["frames"]:,} frames), split by game rather than neighboring clips:
+The DRAFT shows selected accepted EVAL intervals. These scores cover every frame of {best["sequences"]} GT-backed clips from {best["games"]} held-out games ({best["frames"]:,} frames), split by game:
 
 • Detection at IoU 0.5: {100 * best["detection_precision_iou_05"]:.2f}% precision and {100 * best["detection_recall_iou_05"]:.2f}% recall.
 • Official TrackEval: HOTA {t["HOTA"]:.2f}, MOTA {t["MOTA"]:.2f}, IDF1 {t["IDF1"]:.2f}.
 • {t["ID_switches"]} ID switches; court calibration accepted {best["accepted_homography_percent_of_main"]:.2f}% of main-view frames.
 
-The biggest limitation is court registration: accepted estimates are still approximate, and independent court accuracy is unverified. These short clips are insufficient data for a real offensive playbook. The player model was trained on DEV games only; EVAL was reserved for measurement.
+Court registration remains the main failure: none of {unscored["clips"]} additional unscored EVAL clips received accepted calibration. Accepted estimates are approximate; independent court accuracy is unverified. These short clips are insufficient data for a real offensive playbook. The player model was trained on DEV games only. EVAL measured candidates for keep/reject decisions; it is not a separate untouched final test.
 
-Next: independent court annotations, stronger occlusion handling, and longer multi-game possessions. The repository includes the baseline, rejected attempts, evaluation scripts, and failure examples.
+Next: independent court annotations, stronger occlusion handling, and longer multi-game possessions. The repository includes the baseline, rejected attempts, evaluation scripts, and failure evidence.
 
 Code: {a.repository}
 Footage: SportsMOT (Cui et al., ICCV 2023), CC BY-NC 4.0.

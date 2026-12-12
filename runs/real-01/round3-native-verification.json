@@ -1,0 +1,6 @@
+{
+  "partition": "EVAL",
+  "cohort_sequences": 15,
+  "identical_metric_reruns": true,
+  "metrics_sha256": "23fabaf8e7c54088621be80f0e61b356278709e0fe7d6c3557b98fa592b7335c"
+}

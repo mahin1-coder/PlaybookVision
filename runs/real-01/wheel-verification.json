@@ -1,0 +1,9 @@
+{
+  "wheel": ".build-wheels/playbookvision-0.2.0-py3-none-any.whl",
+  "sha256": "fab28d0b3e4a938012b64b2996fcb43c1632ec9f3b82c71036f81d36ec064c11",
+  "version": "0.2.0",
+  "runtime_source_files_byte_matched": 24,
+  "core_and_vendor_licenses_present": true,
+  "forbidden_assets": [],
+  "wheel_cli_imported_from": "/Volumes/Untitled/playbookvision-data/tools/wheelcheck-v0.2-final/playbookvision/__init__.py"
+}

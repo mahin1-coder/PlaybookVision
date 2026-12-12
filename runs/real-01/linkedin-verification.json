@@ -1,0 +1,18 @@
+{
+  "path": "/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin.mp4",
+  "sha256": "0f4074ed138ab713847c25072afc2a1e64b6d24211fc1ad5825c71a36d8e2043",
+  "bytes": 16207599,
+  "width": 1920,
+  "height": 1080,
+  "codec": "h264",
+  "fps": 30.0,
+  "fully_decoded_frames": 1862,
+  "duration_seconds": 62.06666666666667,
+  "eval_only_segments": 10,
+  "accepted_source_frames_checked": 878,
+  "maximum_broadcast_segment_seconds": 8.0,
+  "no_overlapping_intervals": true,
+  "report_numbers_copied_exactly": true,
+  "attribution_present_in_card_manifest": true,
+  "warning": "Source-manifest checks do not replace the separately saved visual video inspection."
+}

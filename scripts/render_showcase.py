@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.font_manager import findfont
 from PIL import Image, ImageDraw, ImageFont
-from report_values import headline_lines
+from report_values import headline_lines, unscored_line
 
 from playbookvision.render import CourtRenderer, annotate_broadcast, bgr, letterbox
 
@@ -195,6 +195,7 @@ def main():
     p.add_argument("--runs", type=Path, required=True)
     p.add_argument("--metrics", type=Path, required=True)
     p.add_argument("--report", type=Path, required=True)
+    p.add_argument("--unscored", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--ffmpeg", required=True)
     p.add_argument("--all-eval", action="store_true")
@@ -208,7 +209,8 @@ def main():
         hashlib.sha256((a.metrics / "metrics.json").read_bytes()).hexdigest()
         == verified["metrics_sha256"]
     )
-    closing = headline_lines(m)
+    extra = json.loads(a.unscored.read_text())
+    closing = headline_lines(m) + [unscored_line(extra)]
     report = a.report.read_text()
     assert all(line in report for line in closing), (
         "Closing numbers must be copied verbatim from FINAL_REPORT.md"
@@ -237,6 +239,7 @@ def main():
         "The honest limit",
         [
             "Court alignment is still approximate and sometimes unavailable.",
+            f"No accepted court calibration on {extra['clips']} additional held-out clips.",
             "Short clips are insufficient data for a verified offensive playbook.",
             "Next: independent court annotations and longer multi-game evaluation.",
             "No claim of accurate reconstruction on every broadcast.",
