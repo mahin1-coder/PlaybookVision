@@ -1,5 +1,13 @@
 # Media delivery and verification
 
+## Current match-only edit
+
+The requested simpler edit is `/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin_matches.mp4`: 48 seconds of real, unannotated match footage from three EVAL games. It has no title cards, statistics slides, tracking boxes, court panel, synthetic scenes or added audio. Only the required SportsMOT attribution is overlaid. Each of the six source intervals is eight seconds. Two full-decode/integrity passes matched. See linkedin-matches-verification.json.
+
+LINKEDIN_POST.md contains the results and limitations, ready to paste. This raw-footage edit does not visually demonstrate pipeline predictions. The technical DRAFT below is retained separately.
+
+## Original technical DRAFT
+
 LinkedIn video: `/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin.mp4`.
 Draft demo: `/Volumes/Untitled/playbookvision-data/runs/real-01/demo_DRAFT.mp4` (byte-identical research showcase).
 Ready-to-paste text: LINKEDIN_POST.md. Nothing has been posted to LinkedIn.

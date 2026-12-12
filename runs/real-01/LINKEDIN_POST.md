@@ -1,18 +1,20 @@
-I built PlaybookVision to turn basketball broadcasts into player trajectories.
+I built PlaybookVision and tested it on real basketball broadcast footage.
 
-This open-source Python research pipeline tracks players, groups jersey colors, and estimates positions on a 2D court. It accepts MP4/MOV inputs, runs locally, and caches stages. Calibration can abstain rather than invent coordinates.
+The idea is to turn broadcasts into useful tracking data: detect players, keep their identities across frames, group jerseys, and estimate positions on a 2D court. It runs locally on MP4/MOV files and caches each stage.
 
-The DRAFT shows selected accepted EVAL intervals. These scores cover every frame of 15 GT-backed clips from 3 held-out games (11,829 frames), split by game:
+I split SportsMOT by game, then trained the player detector on DEV games only. On 15 scored EVAL clips from 3 held-out games (11,829 frames):
 
-• Detection at IoU 0.5: 95.95% precision and 90.75% recall.
-• Official TrackEval: HOTA 44.53, MOTA 88.45, IDF1 45.29.
+• Detection: 95.95% precision and 90.75% recall at IoU 0.5.
+• Tracking: HOTA 44.53, MOTA 88.45, IDF1 45.29.
 • 824 ID switches; court calibration accepted 9.53% of main-view frames.
 
-Court registration remains the main failure: none of 18 additional unscored EVAL clips received accepted calibration. Accepted estimates are approximate; independent court accuracy is unverified. These short clips are insufficient data for a real offensive playbook. The player model was trained on DEV games only. EVAL measured candidates for keep/reject decisions; it is not a separate untouched final test.
+Court registration is still the biggest problem. It accepted no frames on 18 additional unscored EVAL clips, and independent court accuracy is unverified. The short clips did not produce a verified playbook. EVAL was used for keep/reject decisions, so these are validation results, not a separate untouched final test.
 
-Next: independent court annotations, stronger occlusion handling, and longer multi-game possessions. The repository includes the baseline, rejected attempts, evaluation scripts, and failure evidence.
+Next: independent court labels, better identity continuity, and longer possessions.
 
-Code: https://github.com/mahin1-coder/PlaybookVision
+The video is real, unannotated evaluation footage. The code, benchmark results and failure report are here:
+https://github.com/mahin1-coder/PlaybookVision
+
 Footage: SportsMOT (Cui et al., ICCV 2023), CC BY-NC 4.0.
 
 #ComputerVision #SportsAnalytics #MultiObjectTracking #OpenSource

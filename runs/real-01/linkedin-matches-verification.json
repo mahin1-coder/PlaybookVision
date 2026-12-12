@@ -1,0 +1,18 @@
+{
+  "path": "/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin_matches.mp4",
+  "sha256": "6671acb9775ce7cba49fd805d5eff4783b39ea79c1619a88635ea6568eadb63e",
+  "bytes": 60357515,
+  "width": 1920,
+  "height": 1080,
+  "fps": 30.0,
+  "codec": "h264",
+  "fully_decoded_frames": 1440,
+  "duration_seconds": 48.0,
+  "eval_segments": 6,
+  "games": 3,
+  "maximum_segment_seconds": 8.0,
+  "attribution": "Footage: SportsMOT (Cui et al., ICCV 2023), CC BY-NC 4.0",
+  "content_type": "unannotated real match footage",
+  "post_words": 191,
+  "post_sha256": "10b6bea11937f53d07d7f134ebdebbd18751fab167df32a2b7ef514d871581ce"
+}
