@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="360" viewBox="0 0 1400 360" role="img" aria-labelledby="title desc">
+  <title id="title">PlaybookVision</title>
+  <desc id="desc">Basketball broadcast tracking and estimated court coordinates. The court drawing is an illustration, not a model prediction.</desc>
+  <rect width="1400" height="360" rx="18" fill="#101720"/>
+  <path d="M1 1H1399V359H1Z" fill="none" stroke="#263340"/>
+  <rect x="54" y="43" width="5" height="19" rx="2" fill="#f49b50"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="72" y="58" font-size="13" letter-spacing="2.4" fill="#b2bfcd">BASKETBALL / COMPUTER VISION</text>
+    <text x="52" y="139" font-size="63" font-weight="700" letter-spacing="-2.3" fill="#f4f7fa">PlaybookVision</text>
+    <text x="56" y="187" font-size="23" fill="#c5d0dc">Broadcast footage. Player tracks. Court estimates.</text>
+    <text x="57" y="226" font-size="16" fill="#8e9fb1">Python CLI  ·  YOLO11n  ·  ByteTrack  ·  OpenCV</text>
+    <rect x="56" y="278" width="158" height="32" rx="6" fill="#202b36"/>
+    <text x="70" y="299" font-size="13" fill="#f2b788">Research prototype</text>
+    <text x="234" y="299" font-size="14" fill="#9baebf">Local inference. Cached stages. Measured results.</text>
+  </g>
+  <g transform="translate(872 64)" fill="none" stroke="#4b6072" stroke-width="1.5">
+    <rect width="470" height="250" rx="1"/>
+    <path d="M235 0V250 M0 65H95V185H0 M470 65H375V185H470"/>
+    <circle cx="235" cy="125" r="30"/>
+    <circle cx="95" cy="125" r="30"/>
+    <circle cx="375" cy="125" r="30"/>
+    <path d="M0 15H36 A119 119 0 0 1 36 235H0 M470 15H434 A119 119 0 0 0 434 235H470"/>
+    <path d="M20 105V145 M450 105V145"/>
+    <circle cx="26" cy="125" r="4" stroke="#ed9d5a"/>
+    <circle cx="444" cy="125" r="4" stroke="#ed9d5a"/>
+    <g stroke="#5c91b7" stroke-width="2" opacity="0.65">
+      <path d="M269 178C300 178 286 141 332 145"/>
+      <path d="M314 43C352 55 348 85 378 89"/>
+      <path d="M409 200C392 192 405 170 418 163"/>
+    </g>
+    <g fill="#64a9d2" stroke="#101720" stroke-width="3">
+      <circle cx="332" cy="145" r="7"/><circle cx="378" cy="89" r="7"/>
+      <circle cx="418" cy="163" r="7"/><circle cx="299" cy="95" r="7"/><circle cx="373" cy="218" r="7"/>
+    </g>
+    <g fill="#f1a36b" stroke="#101720" stroke-width="3">
+      <circle cx="350" cy="130" r="7"/><circle cx="400" cy="100" r="7"/>
+      <circle cx="396" cy="170" r="7"/><circle cx="324" cy="90" r="7"/><circle cx="386" cy="200" r="7"/>
+    </g>
+  </g>
+  <text x="1342" y="340" text-anchor="end" font-family="Arial, Helvetica, sans-serif" font-size="11" letter-spacing="0.5" fill="#788d9f">ILLUSTRATIVE COURT LAYOUT</text>
+</svg>

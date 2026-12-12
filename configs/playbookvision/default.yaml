@@ -1,12 +1,13 @@
+# Current automatic preset; omitted settings inherit built-in defaults.
 video:
   max_frames: null
-  device: auto  # auto chooses CUDA when available, otherwise CPU
+  device: auto  # CUDA, then Apple MPS, then CPU
 court:
   length: 94.0
   width: 50.0
-  method: classical  # classical or pose
+  method: auto  # auto (published grid model), classical, or custom pose
   model: null  # trained court keypoint model, NOT a COCO person pose model
-  calibration: null  # JSON from pbv label; anchors per shot are recommended
+  calibration: null  # optional anchors for classical/pose experiments; not required by auto
   propagation: orb  # ORB feature matches + RANSAC; flow is an alternate fallback
   ema_alpha: 0.4
   max_error_ft: 2.5
@@ -21,13 +22,13 @@ shots:
   min_main_frames: 8
 detect:
   backend: yolo  # synthetic is ONLY for generated colored-blob test video
-  model: yolo11n.pt
-  ball_model: null
+  model: pbv-player-v1.pt
+  ball_model: yolo11n.pt
   player_class: 0
   ball_class: 32
   confidence: 0.25
   ball_confidence: 0.12
-  image_size: 1280
+  image_size: 640
   referee_threshold: 0.65
 track:
   activation_threshold: 0.25
@@ -40,7 +41,7 @@ track:
   ball_association_padding_px: 8.0  # IoU association only; source ball bbox is retained
   interpolate_gap_frames: 8
 teams:
-  names: [Home, Away]
+  names: ["Team A", "Team B"]
   colors: ["#42a5f5", "#ef5350"]  # visualization colors
   jersey_colors: null  # optional RGB hex references in the same team order
   method: color  # color or clip
@@ -54,7 +55,7 @@ possessions:
   min_seconds: 3.0
   min_players: 3
   min_advance_ft: 2.0
-  team_attacks_right: {}  # optional {Home: true, Away: false}; halftime must split input
+  team_attacks_right: {}  # optional {"Team A": true, "Team B": false}; halftime must split input
   ocr:
     enabled: false
     roi: null  # [x, y, width, height] of shot clock in source pixels

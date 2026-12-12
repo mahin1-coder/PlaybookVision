@@ -1,0 +1,85 @@
+video:
+  max_frames: null
+  device: auto  # auto chooses CUDA when available, otherwise CPU
+court:
+  length: 94.0
+  width: 50.0
+  method: classical  # classical or pose
+  model: null  # trained court keypoint model, NOT a COCO person pose model
+  calibration: null  # JSON from pbv label; anchors per shot are recommended
+  propagation: orb  # ORB feature matches + RANSAC; flow is an alternate fallback
+  ema_alpha: 0.4
+  max_error_ft: 2.5
+  min_inlier_ratio: 0.6
+  max_hold_frames: 8
+  margin_ft: 3.0
+  keypoint_confidence: 0.4
+shots:
+  histogram_threshold: 0.55
+  min_court_ratio: 0.13
+  min_line_ratio: 0.0006
+  min_main_frames: 8
+detect:
+  backend: yolo  # synthetic is ONLY for generated colored-blob test video
+  model: yolo11n.pt
+  ball_model: null
+  player_class: 0
+  ball_class: 32
+  confidence: 0.25
+  ball_confidence: 0.12
+  image_size: 1280
+  referee_threshold: 0.65
+track:
+  activation_threshold: 0.25
+  lost_buffer: 30
+  match_threshold: 0.8
+  reid_gap_frames: 20
+  reid_distance_ft: 5.0
+  reid_color_distance: 28.0
+  max_players: 10
+  ball_association_padding_px: 8.0  # IoU association only; source ball bbox is retained
+  interpolate_gap_frames: 8
+teams:
+  names: [Home, Away]
+  colors: ["#42a5f5", "#ef5350"]  # visualization colors
+  jersey_colors: null  # optional RGB hex references in the same team order
+  method: color  # color or clip
+  embedding_model: openai/clip-vit-base-patch32
+  min_track_samples: 3
+project:
+  smooth_window: 9
+  smooth_order: 2
+possessions:
+  stable_frames: 15
+  min_seconds: 3.0
+  min_players: 3
+  min_advance_ft: 2.0
+  team_attacks_right: {}  # optional {Home: true, Away: false}; halftime must split input
+  ocr:
+    enabled: false
+    roi: null  # [x, y, width, height] of shot clock in source pixels
+    stride: 10
+    reset_jump: 7
+roles:
+  samples: 64
+  seconds: 8.0
+  min_coverage: 0.7
+  max_iterations: 50
+  tolerance: 0.001
+plays:
+  method: hdbscan
+  min_cluster_size: 3
+  min_samples: 2
+  agglomerative_threshold: 20.0
+  dtw_window: 8
+  action_distance_ft: 4.0
+render:
+  width: 1920
+  height: 1080
+  fps: null
+  trail_seconds: 1.5
+  montage_top: 4
+  diagram_seconds: 5.0
+  title_seconds: 1.5
+  codec: mp4v
+

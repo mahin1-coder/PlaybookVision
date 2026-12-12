@@ -1,12 +1,8 @@
-Current stock models: DEV-trained on-court YOLO11n at 640 pixels, separate original COCO ball candidates, and automatic KaliCalib court registration with abstention. CPU/CUDA/Apple MPS are supported; no per-video configuration or manual court clicks are required. Read the root README and MODEL_CARD.md for current defaults and the final report for measured limitations.
-
-> Version 0.2 note: the no-config CLI uses automatic published-grid calibration with explicit abstention. The historical classical configuration below is an optional baseline and is unreliable on the real footage reviewed here. See the root README and REAL_EVALUATION.md for current behavior and limitations. Custom 27-point pose training remains supported; automatic operation does not require manual court clicks.
-
 # PlaybookVision
 
-A Python 3.11 pipeline that reconstructs recurring offensive sets from a basketball broadcast. It detects main-camera views, registers an NBA court, tracks players and the ball, assigns jersey-based teams, segments possessions, aligns five offensive roles, clusters trajectories with DTW, and exports a 1080p split-screen showcase and coaching diagrams.
+A Python 3.11 research pipeline for player tracking, anonymous jersey grouping, estimated court coordinates and exploratory trajectory analysis from basketball broadcasts. Possession boundaries, roles and play names are heuristic. The real-footage study did not recover a verified offensive playbook; see the [final report](../runs/real-01/FINAL_REPORT.md).
 
-This package coexists with the original CAV dashboard in this repository. Its modules live in `src/playbookvision/`. The root requirements include both apps; install PlaybookVision independently with the editable package command below. Build decisions and results are recorded in `DECISIONS.md` and `PROGRESS.md`.
+This package coexists with the original CAV dashboard in this repository. Its modules live in `src/playbookvision/`. The root requirements install PlaybookVision; optional legacy dashboard dependencies are in `requirements-cav.txt`. Build decisions and results are recorded in `DECISIONS.md` and `PROGRESS.md`.
 
 ## Setup
 
@@ -21,23 +17,25 @@ pip install -e '.[test]'
 
 With uv: `uv venv --python 3.11 .venv-pbv`, activate it, then `uv pip install -e '.[test]'`.
 
-For CUDA, install the PyTorch/torchvision build appropriate for your CUDA runtime before installing the package. `--device auto` uses CUDA if PyTorch reports it available; otherwise it uses CPU. `--device cpu` forces CPU; `--device 0` selects the first CUDA GPU. CPU inference at 1280 pixels is slow. Lower `detect.image_size` for speed at the expense of small-ball recall. The default YOLO11 nano detector downloads its weights on first inference; provide a local model path for offline use. YOLOv8 detection weights also work. Supervision is pinned to 0.26.1 to retain its ByteTrack API.
+Automatic device selection prefers CUDA, then available Apple MPS, then CPU. `--device cpu` forces CPU; `--device 0` selects the first CUDA GPU. Install a PyTorch/torchvision build appropriate for your CUDA runtime when using CUDA. CPU processing is slow. Stock player inference uses the DEV-trained YOLO11n checkpoint at 640 pixels, a separate COCO ball model, and published KaliCalib court weights. All three download automatically with hash checks. `PBV_MODEL_DIR` selects their shared cache. CPU and MPS were checked locally; CUDA was not hardware-tested. Supervision is pinned to 0.26.1 to retain its ByteTrack API.
 
 OpenCV's GUI build is required for interactive labeling. Use `opencv-python`, not `opencv-python-headless`, on the labeling machine. MP4 encoding requires an OpenCV build with a working `mp4v` encoder. Output videos are silent.
 
 ## Run
 
-Copy `configs/playbookvision/default.yaml` to your own config. Set `teams.names`; give `teams.jersey_colors` two RGB hex reference colors in the same order if you need reliable semantic team names. `teams.colors` controls display colors. Without reference colors, dark-to-light appearance clusters receive the configured names in order; inspect `teams.json` to verify the mapping.
+Run without a config for the stock automatic pipeline. If overrides are needed, copy `configs/playbookvision/default.yaml` or write a partial YAML. `teams.names` sets display labels; optional `teams.jersey_colors` supplies two RGB hex appearance references in the same order. These references do not validate semantic team identity. `teams.colors` controls display colors. Without reference colors, dark-to-light appearance clusters receive the configured names in order; inspect `teams.json` to verify the mapping.
 
 ```bash
-pbv run broadcast.mp4 --out runs/game --config configs/playbookvision/default.yaml
+pbv run broadcast.mp4 --out runs/game
+pbv run broadcast.mov --out runs/mov-game
+pbv run broadcast.mp4 --out runs/configured-game --config configs/playbookvision/default.yaml
 pbv run broadcast.mp4 --out runs/game --device cpu
 python -m playbookvision --help
 ```
 
-For a first video, **label court anchors before running**. Classical registration is experimental on cropped broadcast courts, particularly when the outer boundaries are invisible. Four widely separated, correctly identified landmarks are the minimum; 8–12 visible landmarks improve RANSAC validation. A trained court pose model is the intended path for varied broadcasts.
+**No manual court anchors are required by the default `court.method: auto`.** It uses a published planar-grid model, evidence gates and bounded floor-motion propagation, and abstains when geometry is unsupported. Classical registration is experimental and unreliable on the reviewed real footage. The historical configuration is retained as `configs/playbookvision/classical_baseline.yaml`. Manual anchors and the custom pose workflow below are optional experiments; they do not establish generalization across broadcasts.
 
-Only frames classified as main-court views and accepted by registration are detected/projected. Rejected frames remain in `frames.parquet` and `homographies.parquet` as diagnostics. There is no fabricated full roster for occluded players: `tracking.parquet` is a sparse per-frame table of observed and short-gap-interpolated tracks. Camera cuts reset trackers, registration, and trails. IDs are unique within a run, but appearance stitching applies within a shot; cross-camera identity persistence is not claimed.
+Detection/tracking operate on main-court views even when registration is rejected. Only accepted geometry produces court positions; otherwise x/y remain invalid. Rejected frames remain in `frames.parquet` and `homographies.parquet` as diagnostics. Videos with no recognizable main-court view exit with a clear message and saved diagnostics. There is no fabricated full roster for occluded players: `tracking.parquet` is a sparse per-frame table of observed and short-gap-interpolated tracks. Camera cuts reset trackers, registration, and trails. IDs are unique within a run, but appearance stitching applies within a shot; cross-camera identity persistence is not claimed.
 
 ## Outputs
 
@@ -51,7 +49,7 @@ runs/game/
   tracks.parquet                # ByteTrack and conservative appearance stitching
   teams.parquet                 # stabilized team labels and vote confidence
   teams.json                    # cluster-to-team mapping and appearance centers
-  tracking.parquet               # final physical court coordinates in feet
+  tracking.parquet               # estimated court coordinates and validity flags
   possessions.json              # inclusive frame intervals, offense, attack direction
   possession_tracking.parquet   # extra offense-normalized coordinates
   shot_clock.json               # optional OCR samples and reset frames
@@ -92,7 +90,7 @@ pbv render broadcast.mp4 --out runs/game --config my.yaml
 
 `--force` on a stage rebuilds that stage. `pbv run --force` rebuilds all stages. Source content, configuration, local weight/calibration files, package code, and upstream manifests are fingerprinted. Every output is SHA-256 checked before reuse, including diagrams and cluster members. The cache is deliberately conservative: changing configuration can invalidate earlier stages. Incomplete stages receive no completion manifest. A run-directory lock prevents concurrent writers; after a hard-killed process, remove `.pbv.lock` only after confirming that the process has stopped. Old cluster folders may remain after a rerun; only `playbook/index.json` identifies the current playbook.
 
-## Label court landmarks
+## Optional: label court landmarks
 
 ```bash
 pbv label broadcast.mp4 --frames 0,450,900 --out labels/calibration.json
@@ -116,7 +114,7 @@ For noninteractive annotation, use:
 }}]}
 ```
 
-## Train a court pose model
+## Optional: train a court pose model
 
 Label a diverse set from multiple camera pans, arenas, and visible court halves. The exporter puts every fifth annotated frame in validation; **reorganize splits by game/shot for meaningful evaluation**, since neighboring frames otherwise leak visual context. At least five saved frames are needed for this automatic split to contain validation images. A small dataset demonstrates the workflow; it does not guarantee generalization.
 
@@ -144,13 +142,17 @@ Role learning uses KMeans initialization, then an EM-style Hungarian assignment/
 
 Distance is the sum of five multivariate DTW distances with a Sakoe-Chiba constraint. `tslearn` implements DTW; an exact NumPy implementation is available when its optional compiled stack is unavailable. HDBSCAN is the default; `plays.method: agglomerative` uses average linkage and a configurable distance threshold. Teams are clustered independently. A prototype is a member medoid, preserving a real trajectory set. Distance construction is quadratic in possession count and can be costly for full seasons; start with a short clip and reduce the resampling length.
 
-Ball screens and off-ball screens require visible nearby defenders; handoffs require a ball-handler change at close range. Cuts and corner spacing use geometry and motion. Frequent tags and opening positions produce tentative names such as Horns PnR, Spain PnR, Floppy, and 5-out drive. These names and proximity-based actions are aids for review, not validated tactical recognition. Diagrams use arrows for movement, zig-zags near the handler for dribbles, T-bars for screens, and dashed lines for observed handler transfers. The default detector is a general COCO model: fine-tune a basketball-specific ball/player detector for useful ball recall. Referee rejection assumes stripes and can miss solid-gray referee uniforms; it is configurable.
+Fewer than 20 complete role-aligned possessions is explicitly labeled insufficient data; that display floor is not statistical validation. Current real-footage clustering is a smoke test only, with no complete role tensors or verified plays. Anonymous teams must not be pooled across games.
+
+Ball screens and off-ball screens require visible nearby defenders; handoffs require a ball-handler change at close range. Cuts and corner spacing use geometry and motion. Frequent tags and opening positions produce tentative names such as Horns PnR, Spain PnR, Floppy, and 5-out drive. These names and proximity-based actions are aids for review, not validated tactical recognition. Diagrams use arrows for movement, zig-zags near the handler for dribbles, T-bars for screens, and dashed lines for observed handler transfers. The default player detector is DEV-fine-tuned for on-court players; the separate ball detector remains an original COCO model with unmeasured ball accuracy. Referee rejection assumes stripes and can miss solid-gray referee uniforms; it is configurable.
 
 `track.ball_association_padding_px` expands tiny ball boxes for ByteTrack's overlap matching so a few pixels of motion do not repeatedly lose the track. Original detected boxes remain the source for output overlays and projection. The default is 8 pixels; tune it for source resolution and ball speed.
 
 Optional jersey embeddings: `pip install -e '.[embeddings]'`, then `teams.method: clip`. This downloads the configured CLIP model and clusters torso embeddings. Optional OCR: `pip install -e '.[ocr]'`, set `possessions.ocr.enabled: true`, and provide the scorebug shot-clock ROI `[x,y,width,height]`. OCR resets are noisy and disabled by default.
 
 ## Evaluation and tests
+
+The real SportsMOT benchmark uses the pinned official TrackEval integration in [REAL_EVALUATION.md](REAL_EVALUATION.md), with a fixed game-separated split and twice-confirmed outputs. The lightweight `pbv evaluate` commands below are for independent user-supplied labels; they do not replace HOTA/MOTA/IDF1 evaluation.
 
 Label **held-out** frames with `pbv label`; do not reuse the registration anchors to report accuracy:
 

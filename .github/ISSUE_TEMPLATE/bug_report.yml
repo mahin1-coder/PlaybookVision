@@ -1,0 +1,31 @@
+name: Bug report
+description: Report a reproducible pipeline or CLI problem.
+title: "[Bug]: "
+body:
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Describe the expected behavior and the actual result.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and configuration
+      description: Include the exact pbv command and relevant YAML overrides.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment and video
+      description: Python/package version, OS, CPU/MPS/CUDA, and source fps/resolution/duration.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Diagnostics
+      description: Include the error or a small court_status.json/log excerpt. Keep raw footage, weights and full run directories out of the issue.

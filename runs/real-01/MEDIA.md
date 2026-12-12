@@ -6,7 +6,7 @@ Current video: `/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin_mode
 
 Format: 1920 × 1080, H.264, 30 fps, 45.067 seconds. No title cards, statistics slides, narration or added audio. Footage attribution and a small DRAFT marker remain visible. Two complete decode/integrity checks matched. SHA-256: `5f6e1bc48b66624705e17715a47ffe692adb48044030b3310638be2a3e27371d`. See linkedin-model-verification.json.
 
-LINKEDIN_POST.md now contains a job-focused post describing the actual model output and the unchanged EVAL results/limitations. Court intervals are selected for illustration; the video does not imply average calibration coverage. No LinkedIn post has been sent.
+LINKEDIN_POST.md contains the approved caption published with the actual model output and unchanged EVAL results/limitations. Court intervals are selected for illustration; the video does not imply average calibration coverage. Published model demo and approved caption: https://www.linkedin.com/feed/update/urn:li:activity:7537383063220072448/.
 
 ## Previous match-only edit
 
@@ -18,7 +18,7 @@ LINKEDIN_POST.md contains the results and limitations, ready to paste. This raw-
 
 LinkedIn video: `/Volumes/Untitled/playbookvision-data/runs/real-01/linkedin.mp4`.
 Draft demo: `/Volumes/Untitled/playbookvision-data/runs/real-01/demo_DRAFT.mp4` (byte-identical research showcase).
-Ready-to-paste text: LINKEDIN_POST.md. Nothing has been posted to LinkedIn.
+Ready-to-paste text: LINKEDIN_POST.md. The later model-output edit is now published: https://www.linkedin.com/feed/update/urn:li:activity:7537383063220072448/.
 
 Format: 1920 × 1080, H.264, 30 fps, 62.067 seconds, no audio.
 Size: 16207599 bytes. SHA-256: `0f4074ed138ab713847c25072afc2a1e64b6d24211fc1ad5825c71a36d8e2043`.
