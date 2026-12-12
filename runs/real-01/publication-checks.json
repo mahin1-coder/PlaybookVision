@@ -1,0 +1,41 @@
+{
+  "repository": "https://github.com/mahin1-coder/PlaybookVision",
+  "public": true,
+  "default_branch": "main",
+  "verified_source_head": "293c6f4ef1a4fe8612c2a929ccdaae4cea3abfe7",
+  "ci_url": "https://github.com/mahin1-coder/PlaybookVision/actions/runs/48928761361",
+  "ci_conclusion": "success",
+  "release": "https://github.com/mahin1-coder/PlaybookVision/releases/tag/models-v1",
+  "release_assets_verified": [
+    "MODEL_CARD.md",
+    "SHA256SUMS",
+    "model-card.json",
+    "pbv-player-v1.pt",
+    "training-script.py"
+  ],
+  "fresh_cache_downloads_without_login": {
+    "court": {
+      "success": true,
+      "path": "/Volumes/Untitled/playbookvision-data/models/first-run-release-check/kalicalib-test.pth",
+      "sha256": "d3718c40a06cbaf6beb14b669755866b2d7766a9258d431f44521a208951752c",
+      "bytes": 58264589
+    },
+    "player": {
+      "success": true,
+      "path": "/Volumes/Untitled/playbookvision-data/models/first-run-release-check/pbv-player-v1.pt",
+      "sha256": "7dab6c646ddd7776e7ecd5c2eb226e08cf5ec70b398ae9b504341a84c21f1bf0",
+      "bytes": 5481306
+    },
+    "ball": {
+      "success": true,
+      "path": "/Volumes/Untitled/playbookvision-data/models/first-run-release-check/yolo11n.pt",
+      "sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "bytes": 5613764
+    }
+  },
+  "source_backup_untouched_after_migration": true,
+  "legacy_origin_pushed": false,
+  "history_rewritten": false,
+  "login_state_changed": false,
+  "notes": "Source HEAD is the initial validated release; later verification-document commits may descend from it. Token-free public API snapshots are preserved externally. No LinkedIn post was sent."
+}
